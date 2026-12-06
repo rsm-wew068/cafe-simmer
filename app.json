@@ -21,10 +21,10 @@
     "web": {
       "bundler": "metro",
       "favicon": "./assets/favicon.png",
-      "name": "Café Simmer",
-      "shortName": "Simmer",
-      "backgroundColor": "#F6EFE6",
-      "themeColor": "#7B2D3A",
+      "name": "Meow Café",
+      "shortName": "Meow Café",
+      "backgroundColor": "#F8F4EC",
+      "themeColor": "#7A1F2B",
       "display": "standalone"
     },
     "plugins": [

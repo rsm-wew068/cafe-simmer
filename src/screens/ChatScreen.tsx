@@ -248,10 +248,7 @@ const MENU_SECTIONS: MenuSection[] = [
 ];
 
 function getTimeGreeting(isZh: boolean): string {
-  const hour = new Date().getHours();
-  if (hour < 12) return isZh ? '早安，今天想做什么？' : 'Good Morning';
-  if (hour < 17) return isZh ? '午后时光，想喝点什么？' : 'Afternoon Café';
-  return isZh ? '晚上好，今晚想吃什么？' : 'Evening Kitchen';
+  return isZh ? '喵呜咖啡馆' : 'Meow Café';
 }
 
 export function ChatScreen({
@@ -407,6 +404,7 @@ export function ChatScreen({
         <AppHeader
           kicker={t.chatKicker}
           title={getTimeGreeting(isZh)}
+          showPaw
           language={preferences.language}
           onToggleLanguage={onToggleLanguage}
           onOpenTaste={onOpenPreferences}

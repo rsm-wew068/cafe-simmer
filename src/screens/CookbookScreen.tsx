@@ -48,12 +48,12 @@ function getChefRank(
   isZh: boolean
 ): { title: string; nextAt: number; icon: keyof typeof Ionicons.glyphMap } {
   if (count >= 20)
-    return { title: isZh ? '氛围感厨神女王' : 'Patisserie Queen', nextAt: 50, icon: 'trophy-outline' };
+    return { title: isZh ? '咖啡馆主厨' : 'Maison Chef', nextAt: 50, icon: 'trophy-outline' };
   if (count >= 10)
-    return { title: isZh ? '居家甜点小厨娘' : 'Cozy Café Muse', nextAt: 20, icon: 'star-outline' };
+    return { title: isZh ? '主理咖啡师' : 'Head Barista', nextAt: 20, icon: 'star-outline' };
   if (count >= 4)
-    return { title: isZh ? '治愈系美食女孩' : 'Home Café Cutie', nextAt: 10, icon: 'cafe-outline' };
-  return { title: isZh ? '厨房萌新女孩' : 'Kitchen Bestie', nextAt: 4, icon: 'ribbon-outline' };
+    return { title: isZh ? '甜点见习生' : 'Pastry Apprentice', nextAt: 10, icon: 'cafe-outline' };
+  return { title: isZh ? '小馆常客' : 'Café Regular', nextAt: 4, icon: 'paw-outline' };
 }
 
 export function CookbookScreen({

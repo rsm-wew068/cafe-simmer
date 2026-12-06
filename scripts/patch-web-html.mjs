@@ -10,13 +10,13 @@ if (fs.existsSync(iconSrc)) {
 }
 
 const manifest = {
-  name: 'Café Simmer',
-  short_name: 'Simmer',
+  name: 'Meow Café',
+  short_name: 'Meow Café',
   description: 'Your Parisian café recipe journal & AI cooking agent',
   start_url: '/',
   display: 'standalone',
-  background_color: '#F6EFE6',
-  theme_color: '#7B2D3A',
+  background_color: '#F8F4EC',
+  theme_color: '#7A1F2B',
   icons: [
     { src: '/apple-touch-icon.png', sizes: '512x512', type: 'image/png' },
     { src: '/favicon.ico', sizes: '48x48', type: 'image/x-icon' },
@@ -27,10 +27,10 @@ fs.writeFileSync(path.join(distDir, 'manifest.json'), JSON.stringify(manifest, n
 let html = fs.readFileSync(htmlPath, 'utf8');
 const pwaHead = `  <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="Café Simmer" />
+  <meta name="apple-mobile-web-app-title" content="Meow Café" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-  <style>html, body { background-color: #F6EFE6; }</style>
+  <style>html, body { background-color: #F8F4EC; }</style>
 </head>`;
 
 if (!html.includes('apple-mobile-web-app-capable')) {

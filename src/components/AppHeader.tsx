@@ -9,6 +9,7 @@ import { COLORS, FONTS, SPACING } from '../theme/theme';
 interface AppHeaderProps {
   kicker: string;
   title: string;
+  showPaw?: boolean;
   language: Language;
   onToggleLanguage: () => void;
   onOpenTaste: () => void;
@@ -23,6 +24,7 @@ interface AppHeaderProps {
 export function AppHeader({
   kicker,
   title,
+  showPaw = false,
   language,
   onToggleLanguage,
   onOpenTaste,
@@ -33,7 +35,10 @@ export function AppHeader({
   return (
     <View style={styles.wrapper}>
       <View style={styles.topUtilityRow}>
-        <Text style={styles.brandMark}>SIMMER</Text>
+        <View style={styles.brandRow}>
+          <Ionicons name="paw" size={12} color={COLORS.terracotta} />
+          <Text style={styles.brandMark}>MEOW CAFÉ</Text>
+        </View>
         <View style={styles.actionsRow}>
           {rightExtra}
           <View style={styles.langSegment}>
@@ -84,9 +89,19 @@ export function AppHeader({
         </View>
       </View>
 
-      <Text style={styles.heading} numberOfLines={2}>
-        {title}
-      </Text>
+      <View style={styles.headingRow}>
+        <Text style={styles.heading} numberOfLines={2}>
+          {title}
+        </Text>
+        {showPaw ? (
+          <Ionicons
+            name="paw-outline"
+            size={20}
+            color={COLORS.terracotta}
+            style={{ marginLeft: 7, marginTop: 2 }}
+          />
+        ) : null}
+      </View>
 
       <OrnamentDivider label={kicker} style={{ marginTop: 8, marginBottom: 0 }} />
     </View>
@@ -104,11 +119,16 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 12,
   },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
   brandMark: {
     fontFamily: FONTS.serif,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
-    letterSpacing: 3.0,
+    letterSpacing: 2.6,
     color: COLORS.terracotta,
   },
   actionsRow: {
@@ -158,13 +178,18 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: COLORS.ink,
   },
+  headingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   heading: {
     fontFamily: FONTS.serif,
-    fontSize: 25,
+    fontSize: 26,
     fontWeight: '500',
     color: COLORS.ink,
-    lineHeight: 31,
+    lineHeight: 32,
     textAlign: 'center',
-    letterSpacing: 0.2,
+    letterSpacing: 0.3,
   },
 });
