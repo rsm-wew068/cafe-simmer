@@ -1,0 +1,454 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  LearnedTasteProfile,
+  UserPreferences,
+} from '../types/recipe';
+import {
+  DEFAULT_HF_MODEL,
+  HF_MODEL_PRESETS,
+} from '../services/llmRecipeService';
+import { getT } from '../i18n/translations';
+import { COLORS, RADIUS, SPACING } from '../theme/theme';
+
+interface PreferencesModalProps {
+  visible: boolean;
+  preferences: UserPreferences;
+  learnedTaste: LearnedTasteProfile;
+  onSave: (prefs: UserPreferences) => void;
+  onResetLearnedTaste: () => void;
+  onResetEverything: () => void;
+  onClose: () => void;
+}
+
+const SOFT_VIBES = [
+  { en: 'Less sweet', zh: '微糖不腻' },
+  { en: 'Iced café drinks', zh: '冰爽饮品' },
+  { en: 'Matcha & berry', zh: '抹茶与莓果' },
+  { en: 'Low-cal sweet treats', zh: '低卡甜品' },
+  { en: 'Cozy girl dinners', zh: '精致一人食' },
+  { en: '15-min solo meals', zh: '15分钟快手菜' },
+  { en: 'Creamy & silky', zh: '浓郁奶油系' },
+  { en: 'Fresh light bowls', zh: '清爽轻食碗' },
+  { en: 'Spicy kick', zh: '香辣过瘾' },
+  { en: 'Oat milk / dairy-free', zh: '燕麦奶 / 无乳制品' },
+];
+
+export function PreferencesModal({
+  visible,
+  preferences,
+  learnedTaste,
+  onSave,
+  onResetLearnedTaste,
+  onResetEverything,
+  onClose,
+}: PreferencesModalProps) {
+  const t = getT(preferences.language);
+  const isZh = preferences.language === 'zh';
+
+  const [tasteNotes, setTasteNotes] = useState(preferences.tasteNotes || '');
+  const [avoidText, setAvoidText] = useState(
+    preferences.avoidIngredients.join(', ')
+  );
+  const [hfToken, setHfToken] = useState(preferences.hfToken || '');
+  const [hfModel, setHfModel] = useState(preferences.hfModel || DEFAULT_HF_MODEL);
+  const [backendUrl, setBackendUrl] = useState(preferences.backendUrl || '');
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
+
+  useEffect(() => {
+    if (visible) {
+      setTasteNotes(preferences.tasteNotes || '');
+      setAvoidText(preferences.avoidIngredients.join(', '));
+      setHfToken(preferences.hfToken || '');
+      setHfModel(preferences.hfModel || DEFAULT_HF_MODEL);
+      setBackendUrl(preferences.backendUrl || '');
+      setConfirmResetAll(false);
+    }
+  }, [visible, preferences]);
+
+  const appendVibe = (label: string) => {
+    setTasteNotes((prev) => {
+      if (prev.toLowerCase().includes(label.toLowerCase())) return prev;
+      return prev.trim() ? `${prev.trim()}\n• ${label}` : `• ${label}`;
+    });
+  };
+
+  const handleSave = () => {
+    const avoidIngredients = avoidText
+      .split(/[,，]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    onSave({
+      ...preferences,
+      tasteNotes: tasteNotes.trim(),
+      avoidIngredients,
+      hfToken: hfToken.trim(),
+      hfModel: hfModel.trim() || DEFAULT_HF_MODEL,
+      backendUrl: backendUrl.trim(),
+    });
+    onClose();
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
+      <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+        <View style={styles.topBar}>
+          <TouchableOpacity onPress={onClose}>
+            <Text style={styles.cancelText}>{t.cancel}</Text>
+          </TouchableOpacity>
+          <Text style={styles.title} numberOfLines={1}>
+            {t.prefsTitle}
+          </Text>
+          <TouchableOpacity onPress={handleSave}>
+            <Text style={styles.saveText}>{t.save}</Text>
+          </TouchableOpacity>
+        </View>
+
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Agent Taste Memory (self-updating + user-editable!) */}
+          <Text style={styles.label}>
+            {isZh ? 'AI 口味记忆（对话自动记录 · 可随时编辑）' : 'Agent Taste Memory (Auto-Learned & Editable)'}
+          </Text>
+          <Text style={styles.hint}>
+            {isZh
+              ? '就像 AI 助手的记忆一样：你在聊天或改菜谱时提到的习惯（比如「喜欢燕麦奶」「不要太甜」）会自动记在这里，你也可以随时修改或删除。'
+              : 'Just like memory for an AI agent — preferences you mention in chat or edits (e.g. "prefers oat milk", "less sweet") are automatically saved here, and you can edit or delete any line anytime.'}
+          </Text>
+          <TextInput
+            style={[styles.input, styles.textArea]}
+            multiline
+            placeholder={
+              isZh
+                ? '• 喜欢微甜冰抹茶饮品\n• 牛奶默认换燕麦奶\n• 喜欢蒜香酥脆口感…'
+                : '• Prefers lightly sweet iced matcha drinks\n• Swaps whole milk for oat milk\n• Loves crispy garlicky noodles...'
+            }
+            placeholderTextColor={COLORS.inkMuted}
+            value={tasteNotes}
+            onChangeText={setTasteNotes}
+          />
+
+          {/* Quick tap inspiration chips (just appends to your free-form note!) */}
+          <View style={styles.rowWrap}>
+            {SOFT_VIBES.map((v) => {
+              const lbl = isZh ? v.zh : v.en;
+              return (
+                <TouchableOpacity
+                  key={v.en}
+                  style={styles.softChip}
+                  onPress={() => appendVibe(lbl)}
+                >
+                  <Text style={styles.softChipText}>+ {lbl}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {/* Optional Avoid Ingredients */}
+          <Text style={styles.label}>{t.avoidLabel}</Text>
+          <Text style={styles.hint}>{t.avoidHint}</Text>
+          <TextInput
+            style={styles.input}
+            placeholder={isZh ? '可选，例如：香菜、蘑菇、花生' : 'Optional (e.g. cilantro, mushrooms, peanuts)'}
+            placeholderTextColor={COLORS.inkMuted}
+            value={avoidText}
+            onChangeText={setAvoidText}
+          />
+
+          {/* Recipes Learned From Your Likes */}
+          <View style={styles.learnedCard}>
+            <View style={styles.learnedHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.learnedTitle}>
+                  {isZh ? '系统记住的你喜欢的菜谱' : 'What I Learned From Your Likes'}
+                </Text>
+                <Text style={styles.hint}>
+                  {isZh
+                    ? '每当你做完一道菜并点喜欢，推荐系统就会参考它来发掘相似风味的新食谱。'
+                    : 'Whenever you like a recipe, For You uses those dishes to discover fresh recipes with a similar vibe.'}
+                </Text>
+              </View>
+              {learnedTaste.likedRecipeTitles.length > 0 ||
+              (learnedTaste.events?.length ?? 0) > 0 ||
+              Boolean(tasteNotes.trim()) ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    setTasteNotes('');
+                    onResetLearnedTaste();
+                  }}
+                >
+                  <Text style={styles.resetLink}>{t.resetLearned}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            {learnedTaste.likedRecipeTitles.length === 0 ? (
+              <Text style={styles.emptyLearned}>{t.noLearnedYet}</Text>
+            ) : (
+              <View style={styles.rowWrap}>
+                {learnedTaste.likedRecipeTitles.map((title) => (
+                  <View key={title} style={styles.likedPill}>
+                    <Text style={styles.likedPillText}>{title}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+
+          {/* Hugging Face Open-Source AI Settings */}
+          <View style={styles.aiCard}>
+            <View style={styles.aiHeader}>
+              <Ionicons name="sparkles-outline" size={16} color={COLORS.plum} />
+              <Text style={styles.aiTitle}>
+                {isZh
+                  ? 'Hugging Face 开源模型设置'
+                  : 'Hugging Face Open-Source API'}
+              </Text>
+            </View>
+            <Text style={styles.hint}>
+              {isZh
+                ? '使用你的 Hugging Face Token (hf_...) + DuckDuckGo 实时搜索。'
+                : 'Uses your Hugging Face token (hf_...) + DuckDuckGo live web search.'}
+            </Text>
+
+            <TextInput
+              style={styles.input}
+              placeholder="Hugging Face Token (hf_...)"
+              placeholderTextColor={COLORS.inkMuted}
+              value={hfToken}
+              onChangeText={setHfToken}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+            />
+            <View style={styles.rowWrap}>
+              {HF_MODEL_PRESETS.map((preset) => {
+                const active = hfModel === preset.id;
+                return (
+                  <TouchableOpacity
+                    key={preset.id}
+                    style={[
+                      styles.chip,
+                      active && { backgroundColor: COLORS.plum, borderColor: COLORS.plum },
+                    ]}
+                    onPress={() => setHfModel(preset.id)}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        { fontSize: 11 },
+                        active && styles.chipTextActive,
+                      ]}
+                    >
+                      {preset.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <TextInput
+              style={styles.input}
+              placeholder="Custom HF Model ID"
+              placeholderTextColor={COLORS.inkMuted}
+              value={hfModel}
+              onChangeText={setHfModel}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <TextInput
+              style={[styles.input, { marginBottom: 0 }]}
+              placeholder="DuckDuckGo Proxy URL (default http://localhost:3001)"
+              placeholderTextColor={COLORS.inkMuted}
+              value={backendUrl}
+              onChangeText={setBackendUrl}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+            />
+          </View>
+
+          {/* Full Reset Everything (Wipes chats, AI memory, event log, likes, saves, recs & groceries; keeps HF token) */}
+          <View style={styles.dangerCard}>
+            <Text style={styles.dangerTitle}>
+              {isZh ? '清空全部数据并重新开始' : 'Start Fresh (Reset Everything)'}
+            </Text>
+            <Text style={styles.hint}>
+              {isZh
+                ? '清空所有历史对话、AI 口味记忆、推荐、收藏、喜欢和购物单（会保留你的 Hugging Face Token）。'
+                : 'Wipes all chat history, AI taste memory, event logs, recommendations, saves, likes & groceries (keeps your HF token).'}
+            </Text>
+            <TouchableOpacity
+              style={[
+                styles.resetAllBtn,
+                confirmResetAll && styles.resetAllBtnConfirm,
+              ]}
+              onPress={() => {
+                if (!confirmResetAll) {
+                  setConfirmResetAll(true);
+                } else {
+                  setConfirmResetAll(false);
+                  onResetEverything();
+                }
+              }}
+              activeOpacity={0.82}
+            >
+              <Ionicons
+                name="trash-outline"
+                size={15}
+                color={confirmResetAll ? COLORS.white : COLORS.danger}
+              />
+              <Text
+                style={[
+                  styles.resetAllText,
+                  confirmResetAll && { color: COLORS.white },
+                ]}
+              >
+                {confirmResetAll
+                  ? isZh
+                    ? '再次点击确认彻底清空'
+                    : 'Tap Again to Confirm Full Reset'
+                  : isZh
+                  ? '一键清空全部对话与 AI 记忆'
+                  : 'Reset All Chats, Memory & Recipes'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: COLORS.bg },
+  topBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.md,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+    gap: 10,
+  },
+  cancelText: { fontSize: 15, color: COLORS.inkSecondary, fontWeight: '600' },
+  title: { flex: 1, textAlign: 'center', fontSize: 16, fontWeight: '800', color: COLORS.ink },
+  saveText: { fontSize: 15, color: COLORS.terracotta, fontWeight: '800' },
+  scroll: { flex: 1 },
+  content: { padding: SPACING.lg, paddingBottom: 40 },
+  label: { fontSize: 15, fontWeight: '800', color: COLORS.ink, marginTop: 6, marginBottom: 4 },
+  hint: { fontSize: 12, color: COLORS.inkMuted, marginBottom: 8, lineHeight: 17 },
+  input: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: COLORS.ink,
+    marginBottom: 10,
+  },
+  textArea: { minHeight: 82, textAlignVertical: 'top' },
+  rowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 12 },
+  softChip: {
+    backgroundColor: COLORS.terracottaSoft,
+    borderWidth: 1,
+    borderColor: COLORS.blushBorder,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: RADIUS.pill,
+  },
+  softChipText: { fontSize: 12, fontWeight: '700', color: COLORS.terracottaDark },
+  learnedCard: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.md,
+    marginTop: 6,
+    marginBottom: SPACING.md,
+  },
+  learnedHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  learnedTitle: { fontSize: 14, fontWeight: '800', color: COLORS.ink, marginBottom: 3 },
+  resetLink: { fontSize: 12, fontWeight: '700', color: COLORS.terracotta },
+  emptyLearned: { fontSize: 12, color: COLORS.inkMuted, fontStyle: 'italic' },
+  likedPill: {
+    backgroundColor: COLORS.terracottaSoft,
+    borderWidth: 1,
+    borderColor: COLORS.blushBorder,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: RADIUS.pill,
+  },
+  likedPillText: { fontSize: 12, fontWeight: '700', color: COLORS.terracottaDark },
+  chip: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: RADIUS.pill,
+  },
+  chipText: { fontSize: 12, fontWeight: '700', color: COLORS.ink },
+  chipTextActive: { color: COLORS.white },
+  aiCard: {
+    marginTop: 4,
+    backgroundColor: COLORS.plumSoft,
+    borderWidth: 1,
+    borderColor: COLORS.lilacBorder,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.md,
+  },
+  aiHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
+  aiTitle: { fontSize: 14, fontWeight: '800', color: COLORS.plum },
+  dangerCard: {
+    marginTop: SPACING.md,
+    backgroundColor: COLORS.dangerSoft,
+    borderWidth: 1,
+    borderColor: '#DFC2C4',
+    borderRadius: RADIUS.lg,
+    padding: SPACING.md,
+  },
+  dangerTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.danger,
+    marginBottom: 4,
+  },
+  resetAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.danger,
+    borderRadius: RADIUS.pill,
+    paddingVertical: 11,
+    marginTop: 4,
+  },
+  resetAllBtnConfirm: {
+    backgroundColor: COLORS.danger,
+  },
+  resetAllText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: COLORS.danger,
+  },
+});

@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "recipe-machine",
+    "name": "Simmer - Recipe Machine",
     "slug": "recipe-machine",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -19,7 +19,16 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
-    }
+      "bundler": "metro",
+      "favicon": "./assets/favicon.png",
+      "name": "Café Simmer",
+      "shortName": "Simmer",
+      "backgroundColor": "#F6EFE6",
+      "themeColor": "#7B2D3A",
+      "display": "standalone"
+    },
+    "plugins": [
+      "expo-web-browser"
+    ]
   }
 }

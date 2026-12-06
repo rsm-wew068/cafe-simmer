@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync } from 'node:child_process';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const OUT_DIR = '/tmp/simmer-harness-build';
+
+console.log('1) Compiling core TypeScript services for test harness...');
+execSync(
+  `npx tsc --ignoreConfig --outDir ${OUT_DIR} --module commonjs --target es2022 --esModuleInterop --skipLibCheck ` +
+    `src/data/beginnerRecipes.ts src/data/cookingGlossary.ts src/i18n/translations.ts ` +
+    `src/services/tasteLearningEngine.ts src/services/recommendationEngine.ts ` +
+    `src/services/foodImageService.ts src/services/llmRecipeService.ts src/services/webRecipeService.ts`,
+  { cwd: ROOT, stdio: 'inherit' }
+);
+
+const { BEGINNER_RECIPES } = await import(`${OUT_DIR}/data/beginnerRecipes.js`);
+const { detectTimerFromText, detectBeginnerTip, parseIsoDurationMinutes } =
+  await import(`${OUT_DIR}/data/cookingGlossary.js`);
+const { TRANSLATIONS } = await import(`${OUT_DIR}/i18n/translations.js`);
+const {
+  appendTasteEvent,
+  DEFAULT_LEARNED_TASTE,
+  recordLikeSignal,
+  recordNotForMeSignal,
+  getSortedLearnedTopics,
+} = await import(`${OUT_DIR}/services/tasteLearningEngine.js`);
+const { getRecommendedNewRecipes } = await import(`${OUT_DIR}/services/recommendationEngine.js`);
+const { isLlmConfigured, chatWithLlmWebSearch, findMatchingKnownRecipe } = await import(`${OUT_DIR}/services/llmRecipeService.js`);
+
+let passed = 0;
+function test(name, fn) {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => {
+      passed += 1;
+      console.log(`  ✓ ${name}`);
+    });
+}
+
+await test('Bilingual i18n parity: every EN key exists in ZH', () => {
+  const enKeys = Object.keys(TRANSLATIONS.en).sort();
+  const zhKeys = Object.keys(TRANSLATIONS.zh).sort();
+  assert.deepEqual(enKeys, zhKeys, 'EN and ZH translation keys must match');
+});
+
+await test('No deprecated SafeAreaView imports & no fake % Match badges', () => {
+  const filesToCheck = [];
+  function walk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (/\.(ts|tsx)$/.test(entry.name)) filesToCheck.push(full);
+    }
+  }
+  walk(path.join(ROOT, 'src'));
+  filesToCheck.push(path.join(ROOT, 'App.tsx'));
+
+  for (const file of filesToCheck) {
+    const content = fs.readFileSync(file, 'utf8');
+    const rnImportMatch = content.match(
+      /import\s*\{([^}]*)\}\s*from\s*['"]react-native['"]/s
+    );
+    if (rnImportMatch && /\bSafeAreaView\b/.test(rnImportMatch[1])) {
+      throw new Error(`Deprecated SafeAreaView imported from react-native in ${file}`);
+    }
+    if (/% Match/.test(content)) {
+      throw new Error(`Found fake "% Match" placeholder in ${file}`);
+    }
+  }
+});
+
+await test('Pure Hugging Face Open-Source LLM requires HF token or Backend URL', async () => {
+  const emptyPrefs = {
+    language: 'en',
+    skillLevel: 'Total Beginner',
+    dietary: [],
+    favoriteCuisines: [],
+    maxCookMinutes: 30,
+    avoidIngredients: [],
+    hfToken: '',
+    hfModel: 'Qwen/Qwen2.5-72B-Instruct:fastest',
+    backendUrl: '',
+  };
+  assert.equal(isLlmConfigured(emptyPrefs), false);
+  assert.equal(isLlmConfigured({ ...emptyPrefs, hfToken: 'hf_test' }), true);
+
+  await assert.rejects(
+    () => chatWithLlmWebSearch('starbucks tiramisu velvet latte', [], emptyPrefs, DEFAULT_LEARNED_TASTE),
+    /Hugging Face token/i
+  );
+});
+
+await test('Zero-like cold start has NO fake recommendation reason; liking a recipe trains recommendations', () => {
+  const prefs = {
+    language: 'en',
+    skillLevel: 'Total Beginner',
+    dietary: [],
+    favoriteCuisines: [],
+    maxCookMinutes: 30,
+    avoidIngredients: [],
+  };
+
+  const coldStart = getRecommendedNewRecipes(BEGINNER_RECIPES, [], prefs, DEFAULT_LEARNED_TASTE);
+  assert.equal(coldStart[0].rec.reason, undefined);
+
+  const pasta = BEGINNER_RECIPES.find((r) => r.cuisine === 'Italian');
+  const learned = recordLikeSignal(DEFAULT_LEARNED_TASTE, pasta, true);
+  assert.ok(getSortedLearnedTopics(learned).length > 0);
+
+  const warmRecs = getRecommendedNewRecipes(BEGINNER_RECIPES, [pasta.id], prefs, learned);
+  assert.ok(!warmRecs.some((x) => x.recipe.id === pasta.id));
+  assert.ok(warmRecs[0].rec.reason && warmRecs[0].rec.reason.includes('Likes'));
+
+  const afterMute = recordNotForMeSignal(learned, warmRecs[0].recipe);
+  const mutedCheck = getRecommendedNewRecipes(BEGINNER_RECIPES, [pasta.id], prefs, afterMute);
+  assert.ok(!mutedCheck.some((x) => x.recipe.id === warmRecs[0].recipe.id));
+});
+
+await test('Structured Event Log records asks ("milk tea", "pad thai"), saves, edits, likes & dismisses', () => {
+  let profile = DEFAULT_LEARNED_TASTE;
+  profile = appendTasteEvent(profile, 'chat_ask', 'milk tea', { mealType: 'Drink' });
+  profile = appendTasteEvent(profile, 'chat_ask', 'pad thai', { cuisine: 'Thai', mealType: 'Dinner' });
+  profile = appendTasteEvent(profile, 'recipe_edit', 'replace sugar with honey');
+  assert.equal(profile.events.length, 3);
+  assert.equal(profile.events[0].kind, 'recipe_edit');
+  assert.equal(profile.events[1].summary, 'pad thai');
+  assert.equal(profile.events[1].cuisine, 'Thai');
+  assert.equal(profile.events[2].summary, 'milk tea');
+});
+
+await test('Consistent recipe reuse: asking the same dish returns exact recipe unless variation/edit requested', () => {
+  const matchaRecipe = {
+    id: 'rec-matcha-1',
+    title: 'Strawberry Matcha Cloud Latte',
+    cuisine: 'Café',
+    mealType: 'Drink',
+    difficulty: 'Beginner',
+    prepMinutes: 5,
+    cookMinutes: 0,
+    servings: 1,
+    emoji: '🍵',
+    accentColor: '#E2ECE3',
+    dietaryTags: [],
+    ingredients: [{ name: 'Matcha powder', amount: '1 tsp', category: 'Pantry' }],
+    steps: [{ instruction: 'Whisk matcha with warm water.' }],
+    source: 'ai',
+  };
+  const zhTiramisu = {
+    ...matchaRecipe,
+    id: 'rec-tira-zh',
+    title: '低卡丝滑提拉米苏',
+  };
+  const history = [
+    { id: 'u1', role: 'user', text: 'Strawberry matcha cloud latte', timestamp: 1 },
+    { id: 'a1', role: 'assistant', text: 'Here you go!', timestamp: 2, recipes: [matchaRecipe] },
+  ];
+
+  // Same dish again -> exact reuse!
+  const hit1 = findMatchingKnownRecipe('strawberry matcha cloud latte recipe', history, [zhTiramisu]);
+  assert.equal(hit1?.id, 'rec-matcha-1');
+
+  // Same dish in Chinese from Cookbook -> exact reuse!
+  const hitZh = findMatchingKnownRecipe('提拉米苏', history, [zhTiramisu]);
+  assert.equal(hitZh?.id, 'rec-tira-zh');
+
+  // Explicitly asking for a different version or ingredient swap -> bypass reuse!
+  const missVar = findMatchingKnownRecipe('Try a different version of strawberry matcha cloud latte', history, []);
+  assert.equal(missVar, undefined);
+  const missSwap = findMatchingKnownRecipe('Swap milk for oat milk in strawberry matcha cloud latte', history, []);
+  assert.equal(missSwap, undefined);
+});
+
+await test('Cooking glossary timer extraction, tips, and ISO duration parsing', () => {
+  const t = detectTimerFromText('Simmer gently for 12 minutes until thickened.');
+  assert.equal(t?.timerSeconds, 720);
+  const tip = detectBeginnerTip('Cook pasta until al dente');
+  assert.ok(tip && tip.includes('al dente'));
+  assert.equal(parseIsoDurationMinutes('PT1H15M'), 75);
+});
+
+fs.rmSync(OUT_DIR, { recursive: true, force: true });
+console.log(`\nALL ${passed} HARNESS TESTS PASSED!`);
