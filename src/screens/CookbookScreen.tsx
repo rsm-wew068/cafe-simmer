@@ -53,7 +53,7 @@ function getChefRank(
     return { title: isZh ? '主理咖啡师' : 'Head Barista', nextAt: 20, icon: 'star-outline' };
   if (count >= 4)
     return { title: isZh ? '甜点见习生' : 'Pastry Apprentice', nextAt: 10, icon: 'cafe-outline' };
-  return { title: isZh ? '小馆常客' : 'Café Regular', nextAt: 4, icon: 'paw-outline' };
+  return { title: isZh ? '小馆常客' : 'Café Regular', nextAt: 4, icon: 'paw' };
 }
 
 export function CookbookScreen({

@@ -95,7 +95,7 @@ export function AppHeader({
         </Text>
         {showPaw ? (
           <Ionicons
-            name="paw-outline"
+            name="paw"
             size={20}
             color={COLORS.terracotta}
             style={{ marginLeft: 7, marginTop: 2 }}
