@@ -352,7 +352,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontFamily: FONTS.serif,
     fontSize: 17,
-    fontWeight: '600',
+    fontWeight: '700',
     letterSpacing: 0.6,
     color: COLORS.ink,
   },

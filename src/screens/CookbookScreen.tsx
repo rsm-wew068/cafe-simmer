@@ -528,7 +528,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  rankTitle: { fontFamily: FONTS.serif, fontSize: 16, fontWeight: '600', color: COLORS.ink },
+  rankTitle: { fontFamily: FONTS.serif, fontSize: 16, fontWeight: '700', color: COLORS.ink },
   rankSub: {
     fontFamily: FONTS.serif,
     fontStyle: 'italic',
@@ -595,7 +595,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 10,
   },
-  emptyTitle: { fontFamily: FONTS.serif, fontSize: 18, fontWeight: '600', color: COLORS.ink, marginBottom: 4 },
+  emptyTitle: { fontFamily: FONTS.serif, fontSize: 18, fontWeight: '700', color: COLORS.ink, marginBottom: 4 },
   emptySub: {
     fontFamily: FONTS.serif,
     fontStyle: 'italic',

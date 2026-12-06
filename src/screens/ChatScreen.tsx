@@ -829,7 +829,7 @@ const styles = StyleSheet.create({
   menuHeading: {
     fontFamily: FONTS.serif,
     fontSize: 17,
-    fontWeight: '600',
+    fontWeight: '700',
     letterSpacing: 2.4,
     color: COLORS.ink,
     textAlign: 'center',
@@ -854,7 +854,7 @@ const styles = StyleSheet.create({
   menuDishTitle: {
     fontFamily: FONTS.serif,
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: '700',
     color: COLORS.ink,
   },
   dotLeader: {

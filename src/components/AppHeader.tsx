@@ -186,7 +186,7 @@ const styles = StyleSheet.create({
   heading: {
     fontFamily: FONTS.serif,
     fontSize: 26,
-    fontWeight: '500',
+    fontWeight: '700',
     color: COLORS.ink,
     lineHeight: 32,
     textAlign: 'center',

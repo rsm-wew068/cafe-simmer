@@ -694,7 +694,7 @@ const styles = StyleSheet.create({
   title: {
     fontFamily: FONTS.serif,
     fontSize: 25,
-    fontWeight: '600',
+    fontWeight: '700',
     color: COLORS.ink,
     lineHeight: 31,
     textAlign: 'center',
@@ -880,7 +880,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontFamily: FONTS.serif,
     fontSize: 18,
-    fontWeight: '600',
+    fontWeight: '700',
     letterSpacing: 0.8,
     color: COLORS.ink,
     marginBottom: 8,

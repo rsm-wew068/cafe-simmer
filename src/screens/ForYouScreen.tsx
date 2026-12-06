@@ -443,7 +443,7 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontFamily: FONTS.serif,
     fontSize: 20,
-    fontWeight: '600',
+    fontWeight: '700',
     color: COLORS.ink,
     textAlign: 'center',
   },
@@ -615,7 +615,7 @@ const styles = StyleSheet.create({
   importTitle: {
     fontFamily: FONTS.serif,
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
     color: COLORS.ink,
     marginBottom: 8,
   },

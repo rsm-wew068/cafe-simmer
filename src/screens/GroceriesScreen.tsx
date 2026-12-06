@@ -283,7 +283,7 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontFamily: FONTS.serif,
     fontSize: 18,
-    fontWeight: '600',
+    fontWeight: '700',
     color: COLORS.ink,
     marginBottom: 4,
   },
