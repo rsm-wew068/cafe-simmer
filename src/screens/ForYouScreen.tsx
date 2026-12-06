@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -104,10 +104,6 @@ export function ForYouScreen({
   const leftCol = visibleRecs.filter((_, idx) => idx % 2 === 0);
   const rightCol = visibleRecs.filter((_, idx) => idx % 2 === 1);
 
-  const latestEventId = learnedTaste.events?.[0]?.id || '';
-  const tasteSignature = `${likedIds.join(',')}|${latestEventId}|${preferences.tasteNotes || ''}|${preferences.language}`;
-  const lastFetchedSigRef = useRef<string>('');
-
   const handleGenerateRecommendations = async (append = false) => {
     if (!isLlmConfigured(preferences)) {
       setStatusMsg(
@@ -139,7 +135,6 @@ export function ForYouScreen({
         if (res.searchedQueries?.length) {
           setSearchedQueries(res.searchedQueries);
         }
-        lastFetchedSigRef.current = tasteSignature;
       } else {
         setStatusMsg(
           isZh ? '暂时没有返回新食谱，再点一次试试。' : 'No recipes returned — tap again to retry.'
@@ -153,19 +148,6 @@ export function ForYouScreen({
       setLoadingRecs(false);
     }
   };
-
-  useEffect(() => {
-    if (
-      hasTasteSignals &&
-      isLlmConfigured(preferences) &&
-      !loadingRecs &&
-      recommendations.length === 0 &&
-      lastFetchedSigRef.current !== tasteSignature
-    ) {
-      lastFetchedSigRef.current = tasteSignature;
-      handleGenerateRecommendations(false);
-    }
-  }, [hasTasteSignals, tasteSignature, recommendations.length]);
 
   const handleImportUrl = async () => {
     const trimmed = importUrl.trim();
