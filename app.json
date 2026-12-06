@@ -1,13 +1,14 @@
 {
   "expo": {
-    "name": "Simmer - Recipe Machine",
+    "name": "Meow Café",
     "slug": "recipe-machine",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.rachelwang.meowcafe"
     },
     "android": {
       "adaptiveIcon": {

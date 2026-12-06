@@ -48,9 +48,9 @@ export const COLORS = {
 };
 
 export const FONTS = {
-  // High-contrast Didone / Parisian Editorial Serif
+  // High-contrast Didone / Parisian Editorial Serif (unified across iOS & Web!)
   serif: Platform.select({
-    ios: 'Georgia',
+    ios: 'Didot',
     android: 'serif',
     web: '"Didot", "Playfair Display", "Bodoni 72", Georgia, "Times New Roman", serif',
     default: 'serif',

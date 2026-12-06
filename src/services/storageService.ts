@@ -22,6 +22,8 @@ const KEYS = {
 
 import { Platform } from 'react-native';
 
+export const PRODUCTION_BACKEND_URL = 'https://cafe-simmer.vercel.app';
+
 function getDefaultBackendUrl(): string {
   if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
     const host = window.location.hostname;
@@ -31,7 +33,8 @@ function getDefaultBackendUrl(): string {
     // Deployed HTTPS site (e.g. Vercel): use same-origin /api/* serverless functions!
     return window.location.origin;
   }
-  return 'http://192.168.1.113:3001';
+  // Standalone native iOS/Android app: talk to live Vercel backend 24/7 even when Mac is closed!
+  return PRODUCTION_BACKEND_URL;
 }
 
 export const DEFAULT_BACKEND_URL = getDefaultBackendUrl();
@@ -96,14 +99,13 @@ export async function loadAppState(): Promise<PersistedAppState> {
     const parsedPrefs = prefsRaw
       ? { ...DEFAULT_PREFERENCES, ...JSON.parse(prefsRaw) }
       : DEFAULT_PREFERENCES;
-    const isRemoteWeb =
+    const isLocalDevWeb =
       Platform.OS === 'web' &&
       typeof window !== 'undefined' &&
-      window.location?.hostname !== 'localhost' &&
-      window.location?.hostname !== '127.0.0.1';
+      (window.location?.hostname === 'localhost' || window.location?.hostname === '127.0.0.1');
     if (
       !parsedPrefs.backendUrl ||
-      (isRemoteWeb && /^http:\/\/(localhost|127\.0\.0\.1|192\.168\.)/i.test(parsedPrefs.backendUrl))
+      (!isLocalDevWeb && /^http:\/\/(localhost|127\.0\.0\.1|192\.168\.)/i.test(parsedPrefs.backendUrl))
     ) {
       parsedPrefs.backendUrl = DEFAULT_BACKEND_URL;
     }
