@@ -9,7 +9,6 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import {
   LearnedTasteProfile,
   Recipe,
@@ -22,8 +21,9 @@ import {
 } from '../services/llmRecipeService';
 import { getT } from '../i18n/translations';
 import { AppHeader } from '../components/AppHeader';
+import { MenuCardFrame, OrnamentDivider } from '../components/CafeOrnaments';
 import { RecipeCard } from '../components/RecipeCard';
-import { COLORS, FONTS, GRADIENTS, RADIUS, SHADOW, SPACING } from '../theme/theme';
+import { COLORS, FONTS, SHADOW, SPACING } from '../theme/theme';
 
 interface ForYouScreenProps {
   recommendations: Recipe[];
@@ -112,8 +112,8 @@ export function ForYouScreen({
     if (!isLlmConfigured(preferences)) {
       setStatusMsg(
         isZh
-          ? '请先在「问厨师」连接 Hugging Face Token，再回来自动发掘专属菜单！'
-          : 'Connect your Hugging Face token in Ask first so I can curate live recipes for you!'
+          ? '请先在「问厨师」连接 Hugging Face Token，再回来发掘专属菜单。'
+          : 'Connect your Hugging Face token in Ask first so I can curate live recipes for you.'
       );
       return;
     }
@@ -189,7 +189,7 @@ export function ForYouScreen({
     { key: 'cafe', label: isZh ? '饮品' : 'Café' },
     { key: 'sweet', label: isZh ? '甜品' : 'Sweet' },
     { key: 'savory', label: isZh ? '正餐' : 'Savory' },
-    { key: 'quick', label: isZh ? '20分内' : 'Under 20m' },
+    { key: 'quick', label: isZh ? '20分内' : '≤ 20m' },
   ];
 
   return (
@@ -207,80 +207,65 @@ export function ForYouScreen({
       />
 
       {!hasTasteSignals ? (
-        <LinearGradient
-          colors={GRADIENTS.blushBanner}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.emptyCard}
-        >
-          <View style={styles.emptyIconCircle}>
-            <Ionicons name="sparkles-outline" size={26} color={COLORS.terracottaDark} />
+        <MenuCardFrame style={styles.cardShadow} innerStyle={styles.emptyInner}>
+          <View style={styles.emptyIconFrame}>
+            <Ionicons name="sparkles-outline" size={22} color={COLORS.terracotta} />
           </View>
           <Text style={styles.emptyTitle}>
-            {isZh ? '你的专属灵感板还是空的' : 'Your mood board is waiting'}
+            {isZh ? '专属菜单尚未开启' : 'Chef’s Table Awaits'}
           </Text>
+          <OrnamentDivider style={{ width: '70%' }} />
           <Text style={styles.emptySub}>
             {isZh
-              ? '只要你在「问厨师」聊过想喝或想吃的，或者点过喜欢，这里就会自动为你策展高颜值菜单。'
-              : 'Ask for any craving (like matcha, pad thai, or tiramisu) or tap the heart on a dish you love, and this board will curate photo-first recipes around your taste.'}
+              ? '在「问厨师」点过想吃的菜品，或给喜欢的食谱点赞后，这里会为你策展专属推荐菜单。'
+              : 'Ask for any craving in Ask (like matcha, pad thai, or tiramisu) or heart a dish you enjoyed, and your curated menu will appear here.'}
           </Text>
           <TouchableOpacity
+            style={styles.primaryBtn}
             onPress={onGoToAsk}
             activeOpacity={0.85}
-            style={styles.goAskTouch}
           >
-            <LinearGradient
-              colors={GRADIENTS.primary}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.goAskBtn}
-            >
-              <Ionicons name="sparkles-outline" size={15} color={COLORS.white} />
-              <Text style={styles.goAskText}>
-                {isZh ? '去挑选今天的氛围' : 'Pick Today’s Mood'}
-              </Text>
-            </LinearGradient>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.setTasteLinkBtn}
-            onPress={onOpenPreferences}
-          >
-            <Text style={styles.setTasteLinkText}>
-              {isZh ? '或写一句口味日记 →' : 'Or jot a taste note →'}
+            <Text style={styles.primaryBtnText}>
+              {isZh ? '前往今日菜单' : 'OPEN TODAY’S MENU'}
             </Text>
           </TouchableOpacity>
-        </LinearGradient>
+          <TouchableOpacity
+            style={styles.textLinkBtn}
+            onPress={onOpenPreferences}
+          >
+            <Text style={styles.textLink}>
+              {isZh ? '或填写口味笔记 →' : 'Or add a taste note →'}
+            </Text>
+          </TouchableOpacity>
+        </MenuCardFrame>
       ) : (
         <>
-          <LinearGradient
-            colors={GRADIENTS.softCard}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.tasteCard}
-          >
+          <MenuCardFrame style={styles.tasteFrame}>
             <View style={styles.tasteHeaderRow}>
               <Text style={styles.tasteTitle}>
-                {isZh ? '你的口味灵感笔记' : 'Your Taste Notes'}
+                {isZh ? '主厨口味笔记' : 'CHEF’S TASTE NOTES'}
               </Text>
-              <TouchableOpacity onPress={onOpenPreferences} style={styles.editLinkPill}>
-                <Text style={styles.editLink}>{isZh ? '编辑' : 'Edit'}</Text>
+              <TouchableOpacity onPress={onOpenPreferences} style={styles.editStamp}>
+                <Text style={styles.editStampText}>{isZh ? '编辑' : 'EDIT'}</Text>
               </TouchableOpacity>
             </View>
+
+            <OrnamentDivider style={{ marginTop: 4, marginBottom: 10 }} />
 
             {learnedTaste.likedRecipeTitles.length > 0 || recentAsks.length > 0 ? (
               <View style={styles.chipsWrap}>
                 {learnedTaste.likedRecipeTitles.slice(0, 3).map((title) => (
-                  <View key={`like-${title}`} style={styles.likedChip}>
-                    <Ionicons name="heart" size={11} color={COLORS.danger} />
-                    <Text style={styles.likedChipText} numberOfLines={1}>
+                  <View key={`like-${title}`} style={styles.likedTag}>
+                    <Ionicons name="heart" size={10} color={COLORS.terracotta} />
+                    <Text style={styles.likedTagText} numberOfLines={1}>
                       {title}
                     </Text>
                   </View>
                 ))}
                 {recentAsks.slice(0, 3).map((q) => (
-                  <View key={`ask-${q}`} style={styles.askChip}>
-                    <Ionicons name="chatbubble-outline" size={11} color={COLORS.basil} />
-                    <Text style={styles.askChipText} numberOfLines={1}>
+                  <View key={`ask-${q}`} style={styles.askTag}>
+                    <Ionicons name="chatbubble-outline" size={10} color={COLORS.basil} />
+                    <Text style={styles.askTagText} numberOfLines={1}>
                       {q}
                     </Text>
                   </View>
@@ -294,7 +279,7 @@ export function ForYouScreen({
 
             {searchedQueries.length > 0 ? (
               <Text style={styles.ragTraceText} numberOfLines={2}>
-                {isZh ? '全网检索：' : 'Web RAG: '}
+                {isZh ? '全网灵感检索：' : 'Web RAG: '}
                 {searchedQueries.join(' · ')}
               </Text>
             ) : null}
@@ -306,69 +291,58 @@ export function ForYouScreen({
             ) : null}
 
             <TouchableOpacity
+              style={styles.primaryBtn}
               onPress={() => handleGenerateRecommendations(true)}
               disabled={loadingRecs}
               activeOpacity={0.85}
-              style={{ marginTop: 10 }}
             >
-              <LinearGradient
-                colors={GRADIENTS.primary}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-                style={styles.refreshBtn}
-              >
-                {loadingRecs ? (
-                  <ActivityIndicator size="small" color={COLORS.white} />
-                ) : (
-                  <Ionicons name="sparkles-outline" size={15} color={COLORS.white} />
-                )}
-                <Text style={styles.refreshBtnText}>
-                  {loadingRecs
-                    ? isZh
-                      ? '正在为你策展 3 道新灵感…'
-                      : 'Curating 3 fresh recipes…'
-                    : isZh
-                    ? '刷新 3 道专属灵感'
-                    : 'Curate 3 Fresh Ideas'}
-                </Text>
-              </LinearGradient>
+              {loadingRecs ? (
+                <ActivityIndicator size="small" color={COLORS.surface} />
+              ) : (
+                <Ionicons name="sparkles-outline" size={14} color={COLORS.surface} />
+              )}
+              <Text style={styles.primaryBtnText}>
+                {loadingRecs
+                  ? isZh
+                    ? '正在策展 3 道新菜品…'
+                    : 'CURATING 3 FRESH DISHES…'
+                  : isZh
+                  ? '换一批推荐菜品'
+                  : 'CURATE 3 FRESH IDEAS'}
+              </Text>
             </TouchableOpacity>
 
             {statusMsg ? <Text style={styles.statusText}>{statusMsg}</Text> : null}
-          </LinearGradient>
+          </MenuCardFrame>
 
-          {/* Horizontal Vibe Filter Pills */}
+          {/* Underlined Brasserie Filter Strip with ◆ Diamonds */}
           {recommendations.length > 0 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.filterScroll}
-              contentContainerStyle={styles.filterContent}
-            >
+            <View style={styles.filterRow}>
               {vibeFilters.map((f) => {
                 const active = vibeFilter === f.key;
                 return (
                   <TouchableOpacity
                     key={f.key}
-                    style={[styles.filterPill, active && styles.filterPillActive]}
+                    style={[styles.filterTab, active && styles.filterTabActive]}
                     onPress={() => setVibeFilter(f.key)}
-                    activeOpacity={0.82}
+                    activeOpacity={0.78}
                   >
                     <Text
                       style={[
                         styles.filterText,
                         active && styles.filterTextActive,
                       ]}
+                      numberOfLines={1}
                     >
-                      {f.label}
+                      {active ? `◆ ${f.label} ◆` : f.label}
                     </Text>
                   </TouchableOpacity>
                 );
               })}
-            </ScrollView>
+            </View>
           ) : null}
 
-          {/* 2-Column Xiaohongshu / Pinterest Staggered Masonry Waterfall */}
+          {/* 2-Column Passe-Partout Recipe Plates */}
           {visibleRecs.length > 0 ? (
             <View style={styles.masonryRow}>
               <View style={styles.masonryCol}>
@@ -410,15 +384,15 @@ export function ForYouScreen({
             <View style={styles.filterEmpty}>
               <Text style={styles.filterEmptyText}>
                 {isZh
-                  ? '这个分类暂时没有，点「全部」看看其他灵感吧 ✨'
-                  : 'No recipes in this vibe yet — tap All ✨ or curate fresh ideas.'}
+                  ? '该分类暂时没有，点「全部」查看或刷新推荐。'
+                  : 'No dishes in this section yet — tap All or curate fresh ideas.'}
               </Text>
             </View>
           ) : null}
         </>
       )}
 
-      {/* Compact Web URL Importer */}
+      {/* Stationery URL Importer */}
       <View style={styles.importCard}>
         <Text style={styles.importTitle}>{t.importUrlTitle}</Text>
         <View style={styles.importRow}>
@@ -438,9 +412,9 @@ export function ForYouScreen({
             disabled={importing}
           >
             {importing ? (
-              <ActivityIndicator size="small" color={COLORS.white} />
+              <ActivityIndicator size="small" color={COLORS.surface} />
             ) : (
-              <Text style={styles.importBtnText}>{t.importBtn}</Text>
+              <Text style={styles.importBtnText}>{t.importBtn.toUpperCase()}</Text>
             )}
           </TouchableOpacity>
         </View>
@@ -452,61 +426,37 @@ export function ForYouScreen({
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  content: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.md, paddingBottom: 110 },
-  emptyCard: {
+  content: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.md, paddingBottom: 40 },
+  cardShadow: { marginBottom: SPACING.lg, ...SHADOW.card },
+  emptyInner: { alignItems: 'center', paddingVertical: 22 },
+  emptyIconFrame: {
+    width: 44,
+    height: 44,
+    borderRadius: 2,
     borderWidth: 1,
-    borderColor: COLORS.blushBorder,
-    borderRadius: RADIUS.xl,
-    padding: SPACING.xl,
-    alignItems: 'center',
-    marginBottom: SPACING.lg,
-    ...SHADOW.card,
-  },
-  emptyIconCircle: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: 'rgba(255,253,250,0.82)',
+    borderColor: COLORS.roseGold,
+    backgroundColor: COLORS.bg,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 12,
   },
   emptyTitle: {
     fontFamily: FONTS.serif,
-    fontSize: 21,
+    fontSize: 20,
     fontWeight: '600',
     color: COLORS.ink,
-    marginBottom: 8,
     textAlign: 'center',
   },
   emptySub: {
+    fontFamily: FONTS.serif,
+    fontStyle: 'italic',
     fontSize: 13,
     color: COLORS.inkSecondary,
     textAlign: 'center',
     lineHeight: 20,
     marginBottom: SPACING.lg,
   },
-  goAskTouch: {
-    borderRadius: RADIUS.pill,
-    overflow: 'hidden',
-    ...SHADOW.card,
-  },
-  goAskBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 22,
-    paddingVertical: 13,
-    borderRadius: RADIUS.pill,
-  },
-  goAskText: { color: COLORS.white, fontSize: 14, fontWeight: '700' },
-  setTasteLinkBtn: { marginTop: 12 },
-  setTasteLinkText: { fontSize: 12, fontWeight: '600', color: COLORS.terracottaDark },
-  tasteCard: {
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.lg,
-    padding: SPACING.md,
+  tasteFrame: {
     marginBottom: SPACING.md,
     ...SHADOW.card,
   },
@@ -515,105 +465,127 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 10,
-    marginBottom: 8,
   },
   tasteTitle: {
     flex: 1,
     fontFamily: FONTS.serif,
-    fontSize: 17,
-    fontWeight: '600',
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 1.6,
     color: COLORS.ink,
   },
-  editLinkPill: {
-    backgroundColor: COLORS.terracottaSoft,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: RADIUS.pill,
+  editStamp: {
+    borderWidth: 1,
+    borderColor: COLORS.ink,
+    borderRadius: 2,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
   },
-  editLink: { fontSize: 11, fontWeight: '700', color: COLORS.terracottaDark },
-  chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 },
-  likedChip: {
+  editStampText: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 1.0,
+    color: COLORS.ink,
+  },
+  chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 },
+  likedTag: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     backgroundColor: COLORS.terracottaSoft,
     borderWidth: 1,
     borderColor: COLORS.blushBorder,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: RADIUS.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 2,
     maxWidth: '100%',
   },
-  likedChipText: { fontSize: 12, fontWeight: '600', color: COLORS.terracottaDark },
-  askChip: {
+  likedTagText: { fontSize: 11, fontWeight: '600', color: COLORS.terracottaDark },
+  askTag: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     backgroundColor: COLORS.basilSoft,
     borderWidth: 1,
     borderColor: COLORS.matchaBorder,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: RADIUS.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 2,
     maxWidth: '100%',
   },
-  askChipText: { fontSize: 12, fontWeight: '600', color: COLORS.basil },
+  askTagText: { fontSize: 11, fontWeight: '600', color: COLORS.basil },
+  insightText: {
+    fontFamily: FONTS.serif,
+    fontSize: 13,
+    color: COLORS.ink,
+    lineHeight: 19,
+    marginBottom: 6,
+  },
   ragTraceText: {
     fontSize: 11,
     color: COLORS.inkMuted,
     marginBottom: 6,
     lineHeight: 16,
   },
-  insightText: {
-    fontSize: 13,
-    color: COLORS.ink,
-    lineHeight: 19,
-    marginBottom: 6,
-    fontWeight: '500',
-  },
   notesPreview: {
-    fontSize: 12,
+    fontFamily: FONTS.serif,
     fontStyle: 'italic',
+    fontSize: 12,
     color: COLORS.inkSecondary,
-    marginBottom: 4,
+    marginBottom: 8,
   },
-  refreshBtn: {
-    borderRadius: RADIUS.pill,
-    paddingVertical: 12,
+  primaryBtn: {
+    marginTop: 6,
+    backgroundColor: COLORS.terracotta,
+    borderWidth: 1,
+    borderColor: COLORS.roseGold,
+    borderRadius: 2,
+    paddingVertical: 11,
+    paddingHorizontal: 20,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
   },
-  refreshBtnText: { color: COLORS.white, fontSize: 13, fontWeight: '700' },
-  statusText: { marginTop: 8, fontSize: 12, fontWeight: '500', color: COLORS.inkSecondary },
-  filterScroll: {
+  primaryBtnText: {
+    color: COLORS.surface,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.5,
+  },
+  textLinkBtn: { marginTop: 12 },
+  textLink: {
+    fontFamily: FONTS.serif,
+    fontStyle: 'italic',
+    fontSize: 12,
+    color: COLORS.terracotta,
+  },
+  statusText: { marginTop: 8, fontSize: 12, color: COLORS.inkSecondary },
+  filterRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     marginBottom: SPACING.md,
-    marginHorizontal: -SPACING.lg,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
   },
-  filterContent: {
-    paddingHorizontal: SPACING.lg,
-    gap: 8,
+  filterTab: {
+    flex: 1,
+    alignItems: 'center',
+    paddingBottom: 8,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
   },
-  filterPill: {
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: RADIUS.pill,
-  },
-  filterPillActive: {
-    backgroundColor: COLORS.ink,
-    borderColor: COLORS.ink,
+  filterTabActive: {
+    borderBottomColor: COLORS.terracotta,
   },
   filterText: {
+    fontFamily: FONTS.serif,
     fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.inkSecondary,
+    color: COLORS.inkMuted,
   },
   filterTextActive: {
-    color: COLORS.white,
+    color: COLORS.terracotta,
     fontWeight: '700',
   },
   masonryRow: {
@@ -622,14 +594,11 @@ const styles = StyleSheet.create({
     gap: 11,
     marginBottom: SPACING.sm,
   },
-  masonryCol: {
-    flex: 1,
-  },
-  filterEmpty: {
-    paddingVertical: 24,
-    alignItems: 'center',
-  },
+  masonryCol: { flex: 1 },
+  filterEmpty: { paddingVertical: 24, alignItems: 'center' },
   filterEmptyText: {
+    fontFamily: FONTS.serif,
+    fontStyle: 'italic',
     fontSize: 13,
     color: COLORS.inkMuted,
     textAlign: 'center',
@@ -637,15 +606,15 @@ const styles = StyleSheet.create({
   importCard: {
     backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.lg,
+    borderColor: COLORS.ink,
+    borderRadius: 2,
     padding: SPACING.md,
     marginTop: 6,
     ...SHADOW.card,
   },
   importTitle: {
     fontFamily: FONTS.serif,
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '600',
     color: COLORS.ink,
     marginBottom: 8,
@@ -656,19 +625,24 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bg,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: RADIUS.pill,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
+    borderRadius: 2,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
     fontSize: 13,
     color: COLORS.ink,
   },
   importBtn: {
-    backgroundColor: COLORS.plum,
-    paddingHorizontal: 16,
-    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.ink,
+    paddingHorizontal: 14,
+    borderRadius: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  importBtnText: { color: COLORS.white, fontSize: 13, fontWeight: '700' },
+  importBtnText: {
+    color: COLORS.surface,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.1,
+  },
   importErr: { marginTop: 6, fontSize: 12, color: COLORS.danger },
 });

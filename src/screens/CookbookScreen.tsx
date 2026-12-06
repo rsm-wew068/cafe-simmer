@@ -23,6 +23,7 @@ import {
 } from '../data/cookingGlossary';
 import { getT } from '../i18n/translations';
 import { AppHeader } from '../components/AppHeader';
+import { MenuCardFrame, OrnamentDivider } from '../components/CafeOrnaments';
 import { RecipeCard } from '../components/RecipeCard';
 import { COLORS, FONTS, RADIUS, SHADOW, SPACING } from '../theme/theme';
 
@@ -189,10 +190,10 @@ export function CookbookScreen({
           onOpenTaste={onOpenPreferences}
         />
 
-        {/* Rank Card + New Recipe */}
-        <View style={styles.rankCard}>
-          <View style={styles.rankIconCircle}>
-            <Ionicons name={rank.icon} size={22} color={COLORS.terracottaDark} />
+        {/* Brasserie Folio Header Card + New Recipe */}
+        <MenuCardFrame style={styles.rankCardFrame} innerStyle={styles.rankCardInner}>
+          <View style={styles.rankIconBox}>
+            <Ionicons name={rank.icon} size={19} color={COLORS.terracotta} />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.rankTitle}>{rank.title}</Text>
@@ -207,12 +208,12 @@ export function CookbookScreen({
             onPress={() => setShowAddModal(true)}
             activeOpacity={0.85}
           >
-            <Ionicons name="add" size={16} color={COLORS.white} />
-            <Text style={styles.addBtnText}>{t.newRecipeBtn}</Text>
+            <Ionicons name="add" size={14} color={COLORS.surface} />
+            <Text style={styles.addBtnText}>{t.newRecipeBtn.toUpperCase()}</Text>
           </TouchableOpacity>
-        </View>
+        </MenuCardFrame>
 
-        {/* Sub-tabs: Want to Make (Saved) | Liked | Edited/Mine */}
+        {/* Underlined Parisian Archive Tabs */}
         <View style={styles.segBar}>
           {(
             [
@@ -232,7 +233,7 @@ export function CookbookScreen({
                   style={[styles.segText, active && styles.segTextActive]}
                   numberOfLines={1}
                 >
-                  {item.label}
+                  {active ? `◆ ${item.label}` : item.label}
                 </Text>
               </TouchableOpacity>
             );
@@ -241,13 +242,14 @@ export function CookbookScreen({
 
         {tab === 'saved' ? (
           savedRecipes.length === 0 ? (
-            <View style={styles.emptyBox}>
-              <View style={styles.emptyIconCircle}>
-                <Ionicons name="bookmark-outline" size={24} color={COLORS.terracottaDark} />
+            <MenuCardFrame style={styles.emptyFrame} innerStyle={styles.emptyInner}>
+              <View style={styles.emptyIconFrame}>
+                <Ionicons name="bookmark-outline" size={20} color={COLORS.terracotta} />
               </View>
               <Text style={styles.emptyTitle}>{t.emptySavedTitle}</Text>
+              <OrnamentDivider style={{ width: '60%' }} />
               <Text style={styles.emptySub}>{t.emptySavedSub}</Text>
-            </View>
+            </MenuCardFrame>
           ) : (
             <View style={styles.masonryRow}>
               <View style={styles.masonryCol}>
@@ -292,13 +294,14 @@ export function CookbookScreen({
 
         {tab === 'liked' ? (
           likedRecipes.length === 0 ? (
-            <View style={styles.emptyBox}>
-              <View style={styles.emptyIconCircle}>
-                <Ionicons name="heart-outline" size={24} color={COLORS.danger} />
+            <MenuCardFrame style={styles.emptyFrame} innerStyle={styles.emptyInner}>
+              <View style={styles.emptyIconFrame}>
+                <Ionicons name="heart-outline" size={20} color={COLORS.terracotta} />
               </View>
               <Text style={styles.emptyTitle}>{t.emptyLikedTitle}</Text>
+              <OrnamentDivider style={{ width: '60%' }} />
               <Text style={styles.emptySub}>{t.emptyLikedSub}</Text>
-            </View>
+            </MenuCardFrame>
           ) : (
             <View style={styles.masonryRow}>
               <View style={styles.masonryCol}>
@@ -343,13 +346,14 @@ export function CookbookScreen({
 
         {tab === 'mine' ? (
           myRecipes.length === 0 ? (
-            <View style={styles.emptyBox}>
-              <View style={styles.emptyIconCircle}>
-                <Ionicons name="book-outline" size={24} color={COLORS.plum} />
+            <MenuCardFrame style={styles.emptyFrame} innerStyle={styles.emptyInner}>
+              <View style={styles.emptyIconFrame}>
+                <Ionicons name="book-outline" size={20} color={COLORS.terracotta} />
               </View>
               <Text style={styles.emptyTitle}>{t.emptyMineTitle}</Text>
+              <OrnamentDivider style={{ width: '60%' }} />
               <Text style={styles.emptySub}>{t.emptyMineSub}</Text>
-            </View>
+            </MenuCardFrame>
           ) : (
             <View style={styles.masonryRow}>
               <View style={styles.masonryCol}>
@@ -502,52 +506,74 @@ export function CookbookScreen({
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  content: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.md, paddingBottom: 110 },
-  rankCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.blushBorder,
-    borderRadius: RADIUS.lg,
-    padding: SPACING.md,
+  content: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.md, paddingBottom: 40 },
+  rankCardFrame: {
     marginBottom: SPACING.md,
     ...SHADOW.card,
   },
-  rankIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: COLORS.terracottaSoft,
+  rankCardInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+  rankIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 2,
+    borderWidth: 1,
+    borderColor: COLORS.roseGold,
+    backgroundColor: COLORS.bg,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  rankTitle: { fontFamily: FONTS.serif, fontSize: 17, fontWeight: '600', color: COLORS.ink },
-  rankSub: { fontSize: 12, color: COLORS.inkMuted, marginTop: 2 },
+  rankTitle: { fontFamily: FONTS.serif, fontSize: 16, fontWeight: '600', color: COLORS.ink },
+  rankSub: {
+    fontFamily: FONTS.serif,
+    fontStyle: 'italic',
+    fontSize: 12,
+    color: COLORS.inkMuted,
+    marginTop: 2,
+  },
   addBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
+    gap: 4,
     backgroundColor: COLORS.terracotta,
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: COLORS.roseGold,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 2,
   },
-  addBtnText: { color: COLORS.white, fontSize: 12, fontWeight: '700' },
+  addBtnText: {
+    color: COLORS.surface,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 1.0,
+  },
   segBar: {
     flexDirection: 'row',
-    backgroundColor: COLORS.bgWarm,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.pill,
-    padding: 4,
-    marginBottom: SPACING.lg,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+    marginBottom: SPACING.md,
   },
-  segBtn: { flex: 1, paddingVertical: 8, borderRadius: RADIUS.pill, alignItems: 'center' },
-  segBtnActive: { backgroundColor: COLORS.surface },
-  segText: { fontSize: 11, fontWeight: '600', color: COLORS.inkSecondary },
-  segTextActive: { color: COLORS.terracottaDark, fontWeight: '700' },
+  segBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    alignItems: 'center',
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  segBtnActive: { borderBottomColor: COLORS.terracotta },
+  segText: {
+    fontFamily: FONTS.serif,
+    fontSize: 11,
+    fontWeight: '500',
+    color: COLORS.inkMuted,
+  },
+  segTextActive: { color: COLORS.terracotta, fontWeight: '700' },
   masonryRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -556,26 +582,28 @@ const styles = StyleSheet.create({
   masonryCol: {
     flex: 1,
   },
-  emptyBox: {
-    backgroundColor: COLORS.surface,
+  emptyFrame: { ...SHADOW.card },
+  emptyInner: { alignItems: 'center', paddingVertical: 22 },
+  emptyIconFrame: {
+    width: 44,
+    height: 44,
+    borderRadius: 2,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.lg,
-    padding: SPACING.xxl,
-    alignItems: 'center',
-    ...SHADOW.card,
-  },
-  emptyIconCircle: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: COLORS.bgWarm,
+    borderColor: COLORS.roseGold,
+    backgroundColor: COLORS.bg,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 10,
   },
   emptyTitle: { fontFamily: FONTS.serif, fontSize: 18, fontWeight: '600', color: COLORS.ink, marginBottom: 4 },
-  emptySub: { fontSize: 13, color: COLORS.inkMuted, textAlign: 'center', lineHeight: 19 },
+  emptySub: {
+    fontFamily: FONTS.serif,
+    fontStyle: 'italic',
+    fontSize: 13,
+    color: COLORS.inkSecondary,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
   modalSafe: { flex: 1, backgroundColor: COLORS.bg },
   modalTop: {
     flexDirection: 'row',

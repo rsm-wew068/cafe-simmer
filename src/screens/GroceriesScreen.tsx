@@ -16,7 +16,8 @@ import {
 import { categorizeIngredient } from '../data/cookingGlossary';
 import { getT } from '../i18n/translations';
 import { AppHeader } from '../components/AppHeader';
-import { COLORS, RADIUS, SPACING } from '../theme/theme';
+import { MenuCardFrame, OrnamentDivider } from '../components/CafeOrnaments';
+import { COLORS, FONTS, SHADOW, SPACING } from '../theme/theme';
 
 interface GroceriesScreenProps {
   items: GroceryItem[];
@@ -38,6 +39,11 @@ const ORDER: IngredientCategory[] = [
   'Other',
 ];
 
+/**
+ * Vintage Parisian Market Receipt / Ledger style Groceries screen:
+ * crisp stationery add bar, double-bordered receipt ledger,
+ * antique-brass section dividers, and dotted hairline item rows.
+ */
 export function GroceriesScreen({
   items,
   language,
@@ -89,12 +95,13 @@ export function GroceriesScreen({
         onOpenTaste={onOpenPreferences}
       />
 
+      {/* Sharp Stationery Market Add Bar */}
       <View style={styles.inputRow}>
         <Ionicons
-          name="cart-outline"
-          size={19}
-          color={COLORS.inkMuted}
-          style={{ marginLeft: 12 }}
+          name="bag-handle-outline"
+          size={17}
+          color={COLORS.inkSecondary}
+          style={{ marginLeft: 11 }}
         />
         <TextInput
           style={styles.input}
@@ -106,37 +113,39 @@ export function GroceriesScreen({
           returnKeyType="done"
         />
         <TouchableOpacity style={styles.addBtn} onPress={handleAdd}>
-          <Text style={styles.addBtnText}>{t.groceriesAddBtn}</Text>
+          <Text style={styles.addBtnText}>{t.groceriesAddBtn.toUpperCase()}</Text>
         </TouchableOpacity>
       </View>
 
       {checkedCount > 0 ? (
         <TouchableOpacity style={styles.clearBtn} onPress={onClearChecked}>
-          <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
+          <Ionicons name="trash-outline" size={14} color={COLORS.terracotta} />
           <Text style={styles.clearBtnText}>
-            {t.clearChecked} ({checkedCount})
+            {t.clearChecked.toUpperCase()} ({checkedCount})
           </Text>
         </TouchableOpacity>
       ) : null}
 
       {items.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <View style={styles.emptyIconCircle}>
-            <Ionicons name="bag-handle-outline" size={26} color={COLORS.terracottaDark} />
+        <MenuCardFrame style={styles.ledgerShadow} innerStyle={styles.emptyInner}>
+          <View style={styles.emptyIconFrame}>
+            <Ionicons name="bag-handle-outline" size={22} color={COLORS.terracotta} />
           </View>
           <Text style={styles.emptyTitle}>{t.groceriesEmptyTitle}</Text>
+          <OrnamentDivider style={{ width: '60%' }} />
           <Text style={styles.emptySub}>{t.groceriesEmptySub}</Text>
-        </View>
+        </MenuCardFrame>
       ) : (
-        ORDER.map((cat) => {
-          const catItems = grouped[cat];
-          if (catItems.length === 0) return null;
-          return (
-            <View key={cat} style={styles.catGroup}>
-              <Text style={styles.catTitle}>
-                {cat} ({catItems.length})
-              </Text>
-              <View style={styles.catCard}>
+        <MenuCardFrame style={styles.ledgerShadow} innerStyle={styles.ledgerInner}>
+          {ORDER.map((cat) => {
+            const catItems = grouped[cat];
+            if (catItems.length === 0) return null;
+            return (
+              <View key={cat} style={styles.catGroup}>
+                <OrnamentDivider
+                  label={`${cat} (${catItems.length})`}
+                  style={{ marginTop: 4, marginBottom: 8 }}
+                />
                 {catItems.map((item, idx) => (
                   <View
                     key={item.id}
@@ -148,22 +157,37 @@ export function GroceriesScreen({
                     <TouchableOpacity
                       style={styles.rowCheckArea}
                       onPress={() => onToggleItem(item.id)}
+                      activeOpacity={0.75}
                     >
                       <Ionicons
                         name={item.checked ? 'checkbox' : 'square-outline'}
-                        size={22}
-                        color={item.checked ? COLORS.basil : COLORS.inkMuted}
+                        size={19}
+                        color={item.checked ? COLORS.basil : COLORS.ink}
                       />
                       <View style={{ flex: 1 }}>
-                        <Text
-                          style={[
-                            styles.itemName,
-                            item.checked && styles.itemChecked,
-                          ]}
-                        >
-                          {item.name}
-                          {item.amount ? ` (${item.amount})` : ''}
-                        </Text>
+                        <View style={styles.rowTop}>
+                          <Text
+                            style={[
+                              styles.itemName,
+                              item.checked && styles.itemChecked,
+                            ]}
+                          >
+                            {item.name}
+                          </Text>
+                          {item.amount ? (
+                            <>
+                              <View style={styles.dotLeader} />
+                              <Text
+                                style={[
+                                  styles.itemAmt,
+                                  item.checked && styles.itemChecked,
+                                ]}
+                              >
+                                {item.amount}
+                              </Text>
+                            </>
+                          ) : null}
+                        </View>
                         {item.fromRecipeTitle ? (
                           <Text style={styles.fromText} numberOfLines={1}>
                             {item.fromRecipeTitle}
@@ -176,14 +200,14 @@ export function GroceriesScreen({
                       onPress={() => onRemoveItem(item.id)}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     >
-                      <Ionicons name="trash-outline" size={17} color={COLORS.inkMuted} />
+                      <Ionicons name="close" size={16} color={COLORS.inkMuted} />
                     </TouchableOpacity>
                   </View>
                 ))}
               </View>
-            </View>
-          );
-        })
+            );
+          })}
+        </MenuCardFrame>
       )}
     </ScrollView>
   );
@@ -191,85 +215,130 @@ export function GroceriesScreen({
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  content: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.md, paddingBottom: 110 },
+  content: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.md, paddingBottom: 40 },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.blushBorder,
-    borderRadius: RADIUS.pill,
-    paddingLeft: 6,
+    borderWidth: 1.5,
+    borderColor: COLORS.ink,
+    borderRadius: 2,
     marginBottom: SPACING.md,
   },
-  input: { flex: 1, paddingVertical: 11, paddingHorizontal: 10, fontSize: 14, color: COLORS.ink },
+  input: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    fontFamily: FONTS.serif,
+    fontSize: 14,
+    color: COLORS.ink,
+  },
   addBtn: {
     backgroundColor: COLORS.terracotta,
-    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: COLORS.roseGold,
+    paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: RADIUS.pill,
+    borderRadius: 2,
     marginRight: 5,
   },
-  addBtnText: { color: COLORS.white, fontSize: 13, fontWeight: '800' },
+  addBtnText: {
+    color: COLORS.surface,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.2,
+  },
   clearBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: COLORS.dangerSoft,
-    paddingVertical: 10,
-    borderRadius: RADIUS.pill,
-    marginBottom: SPACING.md,
-  },
-  clearBtnText: { color: COLORS.danger, fontSize: 13, fontWeight: '800' },
-  emptyBox: {
     backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.lg,
-    padding: SPACING.xxl,
-    alignItems: 'center',
-    marginTop: 8,
+    borderColor: COLORS.terracotta,
+    paddingVertical: 9,
+    borderRadius: 2,
+    marginBottom: SPACING.md,
   },
-  emptyIconCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: COLORS.terracottaSoft,
+  clearBtnText: {
+    color: COLORS.terracotta,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.2,
+  },
+  ledgerShadow: { ...SHADOW.card },
+  ledgerInner: { paddingHorizontal: 14, paddingVertical: 12 },
+  emptyInner: { alignItems: 'center', paddingVertical: 22 },
+  emptyIconFrame: {
+    width: 44,
+    height: 44,
+    borderRadius: 2,
+    borderWidth: 1,
+    borderColor: COLORS.roseGold,
+    backgroundColor: COLORS.bg,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 10,
   },
-  emptyTitle: { fontSize: 16, fontWeight: '700', color: COLORS.ink, marginBottom: 4 },
-  emptySub: { fontSize: 13, color: COLORS.inkMuted, textAlign: 'center', lineHeight: 19 },
+  emptyTitle: {
+    fontFamily: FONTS.serif,
+    fontSize: 18,
+    fontWeight: '600',
+    color: COLORS.ink,
+    marginBottom: 4,
+  },
+  emptySub: {
+    fontFamily: FONTS.serif,
+    fontStyle: 'italic',
+    fontSize: 13,
+    color: COLORS.inkSecondary,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
   catGroup: { marginBottom: SPACING.md },
-  catTitle: {
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-    color: COLORS.terracotta,
-    marginBottom: 6,
-    marginLeft: 6,
-  },
-  catCard: {
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.lg,
-    paddingHorizontal: SPACING.md,
-  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 12,
+    paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
+    borderStyle: 'dotted',
     gap: 10,
   },
   rowCheckArea: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  itemName: { fontSize: 14, fontWeight: '700', color: COLORS.ink },
+  rowTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 6,
+  },
+  itemName: {
+    fontFamily: FONTS.serif,
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.ink,
+  },
+  dotLeader: {
+    flex: 1,
+    height: 1,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderStrong,
+    borderStyle: 'dotted',
+    marginBottom: 4,
+    opacity: 0.4,
+  },
+  itemAmt: {
+    fontFamily: FONTS.serif,
+    fontStyle: 'italic',
+    fontSize: 12,
+    color: COLORS.terracotta,
+  },
   itemChecked: { textDecorationLine: 'line-through', color: COLORS.inkMuted },
-  fromText: { fontSize: 11, color: COLORS.inkMuted, marginTop: 2 },
+  fromText: {
+    fontFamily: FONTS.serif,
+    fontStyle: 'italic',
+    fontSize: 11,
+    color: COLORS.inkMuted,
+    marginTop: 2,
+  },
 });
