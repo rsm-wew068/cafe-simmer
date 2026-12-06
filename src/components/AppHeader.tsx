@@ -96,9 +96,9 @@ export function AppHeader({
         {showPaw ? (
           <Ionicons
             name="paw"
-            size={20}
+            size={26}
             color={COLORS.terracotta}
-            style={{ marginLeft: 7, marginTop: 2 }}
+            style={{ marginLeft: 8 }}
           />
         ) : null}
       </View>
