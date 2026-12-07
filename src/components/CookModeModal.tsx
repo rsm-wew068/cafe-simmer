@@ -13,6 +13,7 @@ import { useKeepAwake } from 'expo-keep-awake';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { Language, Recipe } from '../types/recipe';
+import { detectAllTimersFromText } from '../data/cookingGlossary';
 import { getT } from '../i18n/translations';
 import { COLORS, RADIUS, SPACING } from '../theme/theme';
 
@@ -26,8 +27,12 @@ interface CookModeModalProps {
 }
 
 function formatTime(totalSeconds: number): string {
-  const mins = Math.floor(totalSeconds / 60);
+  const hrs = Math.floor(totalSeconds / 3600);
+  const mins = Math.floor((totalSeconds % 3600) / 60);
   const secs = totalSeconds % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
@@ -45,16 +50,21 @@ export function CookModeModal({
   onToggleLike,
 }: CookModeModalProps) {
   const t = getT(language);
+  const isZh = language === 'zh';
   const [stepIdx, setStepIdx] = useState(0);
   const [showIngredients, setShowIngredients] = useState(false);
   const [finished, setFinished] = useState(false);
 
   const [timerRemaining, setTimerRemaining] = useState<number>(0);
   const [timerInitial, setTimerInitial] = useState<number>(0);
+  const [timerLabelActive, setTimerLabelActive] = useState<string>('');
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerDone, setTimerDone] = useState(false);
 
   const currentStep = recipe?.steps[stepIdx];
+  const detectedTimers = currentStep
+    ? detectAllTimersFromText(currentStep.instruction)
+    : [];
 
   useEffect(() => {
     if (recipe) {
@@ -65,12 +75,23 @@ export function CookModeModal({
   }, [recipe?.id]);
 
   useEffect(() => {
-    const secs = currentStep?.timerSeconds ?? 0;
+    const primaryDetected = currentStep
+      ? detectAllTimersFromText(currentStep.instruction)[0]
+      : undefined;
+    const secs =
+      currentStep?.timerSeconds && currentStep.timerSeconds > 0
+        ? currentStep.timerSeconds
+        : primaryDetected?.timerSeconds ?? 0;
+    const lbl =
+      currentStep?.timerLabel ||
+      primaryDetected?.timerLabel ||
+      (isZh ? '厨房计时器' : 'Kitchen Timer');
     setTimerInitial(secs);
     setTimerRemaining(secs);
+    setTimerLabelActive(lbl);
     setTimerRunning(false);
     setTimerDone(false);
-  }, [stepIdx, recipe?.id]);
+  }, [stepIdx, recipe?.id, isZh]);
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -97,11 +118,12 @@ export function CookModeModal({
   const totalSteps = recipe.steps.length;
   const progressPct = ((stepIdx + 1) / totalSteps) * 100;
 
-  const startQuickTimer = (seconds: number) => {
+  const startQuickTimer = (seconds: number, label?: string, autoStart = true) => {
     setTimerInitial(seconds);
     setTimerRemaining(seconds);
+    if (label) setTimerLabelActive(label);
     setTimerDone(false);
-    setTimerRunning(true);
+    setTimerRunning(autoStart);
   };
 
   const handleNext = () => {
@@ -132,7 +154,7 @@ export function CookModeModal({
           <View style={styles.headerCenter}>
             <Text style={styles.headerLabel}>{t.cookModeHeader}</Text>
             <Text style={styles.headerTitle} numberOfLines={1}>
-              {recipe.emoji} {recipe.title}
+              {recipe.title}
             </Text>
           </View>
           <TouchableOpacity
@@ -207,7 +229,7 @@ export function CookModeModal({
             showsVerticalScrollIndicator={false}
           >
             <Text style={styles.stepCounter}>
-              STEP {stepIdx + 1} / {totalSteps}
+              {isZh ? `第 ${stepIdx + 1} / ${totalSteps} 步` : `STEP ${stepIdx + 1} / ${totalSteps}`}
             </Text>
 
             <View style={styles.stepCard}>
@@ -225,65 +247,104 @@ export function CookModeModal({
                     color={timerDone ? COLORS.basil : COLORS.saffron}
                   />
                   <Text style={styles.timerTitle}>
-                    {currentStep?.timerLabel || 'Kitchen Timer'}
+                    {timerLabelActive || (isZh ? '厨房计时器' : 'Kitchen Timer')}
                   </Text>
                 </View>
                 {timerDone ? (
                   <View style={styles.doneBadge}>
-                    <Text style={styles.doneBadgeText}>DONE!</Text>
+                    <Text style={styles.doneBadgeText}>{isZh ? '完成!' : 'DONE!'}</Text>
                   </View>
                 ) : null}
               </View>
 
               {timerInitial > 0 ? (
-                <View style={styles.timerMainRow}>
-                  <Text
-                    style={[
-                      styles.timerDigits,
-                      timerDone && { color: COLORS.basil },
-                    ]}
-                  >
-                    {formatTime(timerRemaining)}
-                  </Text>
-                  <View style={styles.timerBtns}>
-                    <TouchableOpacity
+                <>
+                  <View style={styles.timerMainRow}>
+                    <Text
                       style={[
-                        styles.timerPrimaryBtn,
-                        timerRunning && { backgroundColor: COLORS.saffron },
+                        styles.timerDigits,
+                        timerDone && { color: COLORS.basil },
                       ]}
-                      onPress={() => {
-                        if (timerRemaining === 0) {
-                          setTimerRemaining(timerInitial);
-                          setTimerDone(false);
-                        }
-                        setTimerRunning((r) => !r);
-                      }}
                     >
-                      <Ionicons
-                        name={timerRunning ? 'pause' : 'play'}
-                        size={18}
-                        color={COLORS.white}
-                      />
-                      <Text style={styles.timerPrimaryText}>
-                        {timerRunning ? 'Pause' : 'Start'}
-                      </Text>
-                    </TouchableOpacity>
+                      {formatTime(timerRemaining)}
+                    </Text>
+                    <View style={styles.timerBtns}>
+                      <TouchableOpacity
+                        style={[
+                          styles.timerPrimaryBtn,
+                          timerRunning && { backgroundColor: COLORS.saffron },
+                        ]}
+                        onPress={() => {
+                          if (timerRemaining === 0) {
+                            setTimerRemaining(timerInitial);
+                            setTimerDone(false);
+                          }
+                          setTimerRunning((r) => !r);
+                        }}
+                      >
+                        <Ionicons
+                          name={timerRunning ? 'pause' : 'play'}
+                          size={18}
+                          color={COLORS.white}
+                        />
+                        <Text style={styles.timerPrimaryText}>
+                          {timerRunning
+                            ? isZh
+                              ? '暂停'
+                              : 'Pause'
+                            : isZh
+                            ? '开始'
+                            : 'Start'}
+                        </Text>
+                      </TouchableOpacity>
 
-                    <TouchableOpacity
-                      style={styles.timerResetBtn}
-                      onPress={() => {
-                        setTimerRunning(false);
-                        setTimerDone(false);
-                        setTimerRemaining(timerInitial);
-                      }}
-                    >
-                      <Ionicons name="refresh" size={18} color="#E6DDD3" />
-                    </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.timerResetBtn}
+                        onPress={() => {
+                          setTimerRunning(false);
+                          setTimerDone(false);
+                          setTimerRemaining(timerInitial);
+                        }}
+                      >
+                        <Ionicons name="refresh" size={18} color="#E6DDD3" />
+                      </TouchableOpacity>
+                    </View>
                   </View>
-                </View>
+
+                  {detectedTimers.length > 1 ? (
+                    <View style={[styles.quickTimersRow, { marginTop: SPACING.sm }]}>
+                      <Text style={styles.quickTimerHint}>
+                        {isZh ? '本步其他时长:' : 'Other times:'}
+                      </Text>
+                      <View style={styles.quickTimerBtns}>
+                        {detectedTimers.slice(0, 3).map((dt) => {
+                          const selected = timerInitial === dt.timerSeconds;
+                          return (
+                            <TouchableOpacity
+                              key={dt.timerSeconds}
+                              style={[
+                                styles.quickTimerPill,
+                                selected && { backgroundColor: COLORS.terracotta },
+                              ]}
+                              onPress={() =>
+                                startQuickTimer(dt.timerSeconds, dt.timerLabel, false)
+                              }
+                            >
+                              <Text style={styles.quickTimerPillText}>
+                                {dt.timerLabel}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  ) : null}
+                </>
               ) : (
                 <View style={styles.quickTimersRow}>
-                  <Text style={styles.quickTimerHint}>Quick timer:</Text>
+                  <Text style={styles.quickTimerHint}>
+                    {isZh ? '快捷计时:' : 'Quick timer:'}
+                  </Text>
                   <View style={styles.quickTimerBtns}>
                     {[
                       { lbl: '+1m', s: 60 },
@@ -293,7 +354,7 @@ export function CookModeModal({
                       <TouchableOpacity
                         key={opt.lbl}
                         style={styles.quickTimerPill}
-                        onPress={() => startQuickTimer(opt.s)}
+                        onPress={() => startQuickTimer(opt.s, opt.lbl, true)}
                       >
                         <Text style={styles.quickTimerPillText}>{opt.lbl}</Text>
                       </TouchableOpacity>

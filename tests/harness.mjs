@@ -168,9 +168,15 @@ await test('Single-call OpenAI Responses API: native web_search, no DuckDuckGo s
   );
 });
 
-await test('Cooking glossary timer extraction, tips, and ISO duration parsing', () => {
+await test('Cooking glossary timer extraction (EN & ZH), tips, and ISO duration parsing', () => {
   const t = detectTimerFromText('Simmer gently for 12 minutes until thickened.');
   assert.equal(t?.timerSeconds, 720);
+  const tZh = detectTimerFromText('奶油奶酪切成小块，室温放约 30–60 分钟，赶时间可用微波炉每次 5–10 秒');
+  assert.equal(tZh?.timerSeconds, 1800);
+  const tHalfHr = detectTimerFromText('静置醒面半小时');
+  assert.equal(tHalfHr?.timerSeconds, 1800);
+  const tHr = detectTimerFromText('冷藏至少 2 小时');
+  assert.equal(tHr?.timerSeconds, 7200);
   const tip = detectBeginnerTip('Cook pasta until al dente');
   assert.ok(tip && tip.includes('al dente'));
   assert.equal(parseIsoDurationMinutes('PT1H15M'), 75);

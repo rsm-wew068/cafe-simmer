@@ -384,6 +384,59 @@ async function callOpenAi(
   }
 }
 
+function detectStepTimer(instruction) {
+  const text = String(instruction || '');
+  if (!text.trim()) return undefined;
+  const isZh = /[\u4e00-\u9fff]/.test(text);
+  const found = [];
+
+  for (const m of text.matchAll(/半个?小时/g)) {
+    found.push({ index: m.index ?? 0, timerSeconds: 1800, timerLabel: '30 分钟' });
+  }
+  for (const m of text.matchAll(
+    /(\d+(?:\.\d+)?)\s*(?:(?:to|[-–—~～到至])\s*(\d+(?:\.\d+)?))?\s*(?:(?:hours?|hrs?)\b|个?小时)/gi
+  )) {
+    const val = parseFloat(m[1]);
+    if (val > 0 && val <= 12) {
+      found.push({
+        index: m.index ?? 0,
+        timerSeconds: Math.round(val * 3600),
+        timerLabel: isZh ? `${val} 小时` : `${val} hr timer`,
+      });
+    }
+  }
+  for (const m of text.matchAll(
+    /(\d+(?:\.\d+)?)\s*(?:(?:to|[-–—~～到至])\s*(\d+(?:\.\d+)?))?\s*(?:(?:minutes?|mins?)\b|分钟)/gi
+  )) {
+    const val = parseFloat(m[1]);
+    if (val > 0 && val <= 240) {
+      found.push({
+        index: m.index ?? 0,
+        timerSeconds: Math.round(val * 60),
+        timerLabel: isZh ? `${val} 分钟` : `${val} min timer`,
+      });
+    }
+  }
+  for (const m of text.matchAll(
+    /(\d+)\s*(?:(?:to|[-–—~～到至])\s*(\d+))?\s*(?:(?:seconds?|secs?)\b|秒钟?)/gi
+  )) {
+    const first = parseInt(m[1], 10);
+    const second = m[2] ? parseInt(m[2], 10) : 0;
+    const val = first >= 5 ? first : second;
+    if (val >= 5 && val <= 600) {
+      found.push({
+        index: m.index ?? 0,
+        timerSeconds: val,
+        timerLabel: isZh ? `${val} 秒` : `${val} sec timer`,
+      });
+    }
+  }
+  found.sort((a, b) => a.index - b.index);
+  return found[0]
+    ? { timerSeconds: found[0].timerSeconds, timerLabel: found[0].timerLabel }
+    : undefined;
+}
+
 async function normalizeRecipeWithPhoto(raw, prefix, topHit, baseRecipe) {
   const ingredients = (raw?.ingredients || baseRecipe?.ingredients || []).map((i) => ({
     name: String(i.name || '').trim(),
@@ -391,16 +444,23 @@ async function normalizeRecipeWithPhoto(raw, prefix, topHit, baseRecipe) {
     category: i.category || 'Other',
   }));
   const steps = Array.isArray(raw?.steps)
-    ? raw.steps.map((s) =>
-        typeof s === 'string'
-          ? { instruction: s }
-          : {
-              instruction: String(s.instruction || '').trim(),
-              timerSeconds: Number(s.timerSeconds) || undefined,
-              timerLabel: s.timerLabel || undefined,
-              beginnerTip: s.beginnerTip || undefined,
-            }
-      )
+    ? raw.steps.map((s) => {
+        const instruction = typeof s === 'string' ? s.trim() : String(s.instruction || '').trim();
+        const detected = detectStepTimer(instruction);
+        if (typeof s === 'string') {
+          return {
+            instruction,
+            timerSeconds: detected?.timerSeconds,
+            timerLabel: detected?.timerLabel,
+          };
+        }
+        return {
+          instruction,
+          timerSeconds: Number(s.timerSeconds) || detected?.timerSeconds || undefined,
+          timerLabel: s.timerLabel || detected?.timerLabel || undefined,
+          beginnerTip: s.beginnerTip || undefined,
+        };
+      })
     : baseRecipe?.steps || [];
 
   const title = String(raw?.title || baseRecipe?.title || 'AI Recipe').trim();

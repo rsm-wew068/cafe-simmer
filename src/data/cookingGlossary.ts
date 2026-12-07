@@ -115,36 +115,83 @@ export function detectBeginnerTip(instruction: string): string | undefined {
   return undefined;
 }
 
+export interface DetectedTimer {
+  timerSeconds: number;
+  timerLabel: string;
+}
+
+export function detectAllTimersFromText(instruction: string): DetectedTimer[] {
+  const text = String(instruction || '');
+  if (!text.trim()) return [];
+  const isZh = /[\u4e00-\u9fff]/.test(text);
+  const found: Array<{ index: number; timerSeconds: number; timerLabel: string }> = [];
+  const seenSecs = new Set<number>();
+
+  const pushTimer = (index: number, secs: number, label: string) => {
+    const rounded = Math.round(secs);
+    if (rounded < 5 || rounded > 24 * 3600 || seenSecs.has(rounded)) return;
+    seenSecs.add(rounded);
+    found.push({ index, timerSeconds: rounded, timerLabel: label });
+  };
+
+  // Chinese "半小时" / "半个小时"
+  for (const m of text.matchAll(/半个?小时/g)) {
+    pushTimer(m.index ?? 0, 1800, '30 分钟');
+  }
+
+  // Hours (EN + ZH): "1-2 hours", "1.5 hrs", "2 小时", "1–2 个小时"
+  const hourRegex =
+    /(\d+(?:\.\d+)?)\s*(?:(?:to|[-–—~～到至])\s*(\d+(?:\.\d+)?))?\s*(?:(?:hours?|hrs?)\b|个?小时)/gi;
+  for (const m of text.matchAll(hourRegex)) {
+    const val = parseFloat(m[1]);
+    if (val > 0 && val <= 12) {
+      pushTimer(
+        m.index ?? 0,
+        val * 3600,
+        isZh ? `${val} 小时` : `${val} hr timer`
+      );
+    }
+  }
+
+  // Minutes (EN + ZH): "8-10 minutes", "30–60 分钟", "15 mins", "20分钟"
+  const minRegex =
+    /(\d+(?:\.\d+)?)\s*(?:(?:to|[-–—~～到至])\s*(\d+(?:\.\d+)?))?\s*(?:(?:minutes?|mins?)\b|分钟)/gi;
+  for (const m of text.matchAll(minRegex)) {
+    const val = parseFloat(m[1]);
+    if (val > 0 && val <= 240) {
+      pushTimer(
+        m.index ?? 0,
+        val * 60,
+        isZh ? `${val} 分钟` : `${val} min timer`
+      );
+    }
+  }
+
+  // Seconds (EN + ZH): "30 seconds", "5–10 秒", "20秒钟"
+  const secRegex =
+    /(\d+)\s*(?:(?:to|[-–—~～到至])\s*(\d+))?\s*(?:(?:seconds?|secs?)\b|秒钟?)/gi;
+  for (const m of text.matchAll(secRegex)) {
+    const first = parseInt(m[1], 10);
+    const second = m[2] ? parseInt(m[2], 10) : 0;
+    const val = first >= 5 ? first : second;
+    if (val >= 5 && val <= 600) {
+      pushTimer(
+        m.index ?? 0,
+        val,
+        isZh ? `${val} 秒` : `${val} sec timer`
+      );
+    }
+  }
+
+  // Preserve reading order so the primary duration in the step comes first
+  found.sort((a, b) => a.index - b.index);
+  return found.map(({ timerSeconds, timerLabel }) => ({ timerSeconds, timerLabel }));
+}
+
 export function detectTimerFromText(
   instruction: string
-): { timerSeconds: number; timerLabel: string } | undefined {
-  // Match ranges like "8-10 minutes", "15 mins", "2 hours", "30 seconds"
-  const hourMatch = instruction.match(/(\d+(?:\.\d+)?)\s*(?:to|-|–)?\s*(\d+(?:\.\d+)?)?\s*(?:hours?|hrs?)\b/i);
-  if (hourMatch) {
-    const val = parseFloat(hourMatch[1]);
-    if (val > 0 && val <= 6) {
-      const secs = Math.round(val * 3600);
-      return { timerSeconds: secs, timerLabel: `${val} hr timer` };
-    }
-  }
-
-  const minMatch = instruction.match(/(\d+)\s*(?:to|-|–)?\s*(\d+)?\s*(?:minutes?|mins?)\b/i);
-  if (minMatch) {
-    const val = parseInt(minMatch[1], 10);
-    if (val > 0 && val <= 180) {
-      return { timerSeconds: val * 60, timerLabel: `${val} min timer` };
-    }
-  }
-
-  const secMatch = instruction.match(/(\d+)\s*(?:to|-|–)?\s*(\d+)?\s*(?:seconds?|secs?)\b/i);
-  if (secMatch) {
-    const val = parseInt(secMatch[1], 10);
-    if (val >= 15 && val <= 180) {
-      return { timerSeconds: val, timerLabel: `${val} sec timer` };
-    }
-  }
-
-  return undefined;
+): DetectedTimer | undefined {
+  return detectAllTimersFromText(instruction)[0];
 }
 
 export function categorizeIngredient(name: string): IngredientCategory {
