@@ -47,8 +47,8 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   favoriteCuisines: [],
   maxCookMinutes: 30,
   avoidIngredients: [],
-  geminiApiKey: '',
-  geminiModel: 'gemini-4-hydrogen',
+  openaiApiKey: '',
+  openaiModel: 'gpt-6-luna',
   spendingLimitUsd: 1,
   estimatedSpendUsd: 0,
   backendUrl: DEFAULT_BACKEND_URL,
@@ -112,8 +112,8 @@ export async function loadAppState(): Promise<PersistedAppState> {
       parsedPrefs.backendUrl = DEFAULT_BACKEND_URL;
     }
 
-    if (!parsedPrefs.geminiModel || !String(parsedPrefs.geminiModel).trim()) {
-      parsedPrefs.geminiModel = DEFAULT_PREFERENCES.geminiModel;
+    if (!parsedPrefs.openaiModel || !String(parsedPrefs.openaiModel).trim()) {
+      parsedPrefs.openaiModel = DEFAULT_PREFERENCES.openaiModel;
     }
     if (typeof parsedPrefs.spendingLimitUsd !== 'number' || Number.isNaN(parsedPrefs.spendingLimitUsd)) {
       parsedPrefs.spendingLimitUsd = 1;
@@ -189,14 +189,14 @@ export async function saveAiRecommendations(recipes: Recipe[]) {
 /**
  * Completely wipes all conversations, AI taste memory, event logs, likes,
  * saves, recommendations, custom recipes, cooked history, and groceries,
- * while keeping the user's Gemini API key, model, backend URL, and language.
+ * while keeping the user's OpenAI API key, model, backend URL, and language.
  */
 export async function clearAllAppData(currentPrefs: UserPreferences): Promise<UserPreferences> {
   const cleanPrefs: UserPreferences = {
     ...DEFAULT_PREFERENCES,
     language: currentPrefs.language,
-    geminiApiKey: currentPrefs.geminiApiKey,
-    geminiModel: currentPrefs.geminiModel,
+    openaiApiKey: currentPrefs.openaiApiKey,
+    openaiModel: currentPrefs.openaiModel,
     spendingLimitUsd: currentPrefs.spendingLimitUsd ?? 1,
     estimatedSpendUsd: currentPrefs.estimatedSpendUsd ?? 0,
     backendUrl: currentPrefs.backendUrl,

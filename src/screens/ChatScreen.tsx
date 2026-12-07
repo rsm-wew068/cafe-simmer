@@ -22,7 +22,7 @@ import {
 import { getT } from '../i18n/translations';
 import {
   chatWithLlmWebSearch,
-  DEFAULT_GEMINI_MODEL,
+  DEFAULT_OPENAI_MODEL,
   isLlmConfigured,
 } from '../services/llmRecipeService';
 import { importRecipeFromUrl } from '../services/webRecipeService';
@@ -41,7 +41,7 @@ interface ChatScreenProps {
   likedIds: string[];
   onToggleLanguage: () => void;
   onOpenPreferences: () => void;
-  onQuickSaveGeminiKey: (apiKey: string) => void;
+  onQuickSaveOpenAiKey: (apiKey: string) => void;
   onRecordChatAsk: (query: string, generated?: Recipe, memoryUpdate?: string) => void;
   onSelectRecipe: (recipe: Recipe) => void;
   onToggleSave: (recipe: Recipe) => void;
@@ -261,7 +261,7 @@ export function ChatScreen({
   likedIds,
   onToggleLanguage,
   onOpenPreferences,
-  onQuickSaveGeminiKey,
+  onQuickSaveOpenAiKey,
   onRecordChatAsk,
   onSelectRecipe,
   onToggleSave,
@@ -290,12 +290,12 @@ export function ChatScreen({
   const handleConnect = () => {
     const trimmed = tokenDraft.trim();
     if (!trimmed) return;
-    onQuickSaveGeminiKey(trimmed);
+    onQuickSaveOpenAiKey(trimmed);
     setTokenDraft('');
     setShowConnectDrawer(false);
   };
 
-  const modelShort = (preferences.geminiModel || DEFAULT_GEMINI_MODEL)
+  const modelShort = (preferences.openaiModel || DEFAULT_OPENAI_MODEL)
     .split('/')
     .pop()
     ?.split(':')[0];
@@ -365,8 +365,8 @@ export function ChatScreen({
             err instanceof Error
               ? err.message
               : isZh
-              ? 'Gemini 请求失败，请检查 API Key 或网络后重试。'
-              : 'Gemini request failed. Check your API key or network and try again.',
+              ? 'OpenAI 请求失败，请检查 API Key 或网络后重试。'
+              : 'OpenAI request failed. Check your API key or network and try again.',
           timestamp: Date.now(),
         },
       ]);
@@ -434,8 +434,8 @@ export function ChatScreen({
                   ? `AI 厨师就绪 · ${modelShort}`
                   : `Chef AI Ready · ${modelShort}`
                 : isZh
-                ? '连接 Gemini API Key 开始'
-                : 'Connect Gemini API Key to Start'}
+                ? '连接 OpenAI API Key 开始'
+                : 'Connect OpenAI API Key to Start'}
             </Text>
             <Ionicons
               name={
@@ -455,17 +455,17 @@ export function ChatScreen({
         {!connected && showConnectDrawer ? (
           <MenuCardFrame style={{ marginBottom: SPACING.md }}>
             <Text style={styles.setupTitle}>
-              {isZh ? '连接 Gemini API Key' : 'Connect Gemini API Key'}
+              {isZh ? '连接 OpenAI API Key' : 'Connect OpenAI API Key'}
             </Text>
             <Text style={styles.setupSub}>
               {isZh
-                ? '使用 Gemini 4 Hydrogen + 实时网页搜索生成和修改任意食谱。'
-                : 'Uses Gemini 4 Hydrogen + live web search to generate and customize any recipe.'}
+                ? '使用 GPT-6 Luna / Terra + 内置联网搜索生成和修改任意食谱。'
+                : 'Uses GPT-6 Luna / Terra + built-in web search to generate and customize any recipe.'}
             </Text>
             <View style={styles.keyRow}>
               <TextInput
                 style={styles.keyInput}
-                placeholder="AIzaSyxxxxxxxxxxxxxxxx..."
+                placeholder="sk-proj-xxxxxxxxxxxxxxxx..."
                 placeholderTextColor={COLORS.inkMuted}
                 value={tokenDraft}
                 onChangeText={setTokenDraft}
@@ -485,12 +485,12 @@ export function ChatScreen({
               <TouchableOpacity
                 style={styles.getKeyBtn}
                 onPress={() =>
-                  WebBrowser.openBrowserAsync('https://aistudio.google.com/apikey')
+                  WebBrowser.openBrowserAsync('https://platform.openai.com/api-keys')
                 }
               >
                 <Ionicons name="key-outline" size={12} color={COLORS.terracotta} />
                 <Text style={styles.getKeyText}>
-                  {isZh ? '获取 Gemini Key' : 'Get Gemini Key'}
+                  {isZh ? '获取 OpenAI Key' : 'Get OpenAI Key'}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={onOpenPreferences}>

@@ -325,14 +325,14 @@ function MainApp() {
     showToast(next.language === 'zh' ? '口味偏好已保存！' : 'Taste profile saved!');
   };
 
-  const handleQuickSaveGeminiKey = (apiKey: string) => {
-    const next: UserPreferences = { ...preferences, geminiApiKey: apiKey.trim() };
+  const handleQuickSaveOpenAiKey = (apiKey: string) => {
+    const next: UserPreferences = { ...preferences, openaiApiKey: apiKey.trim() };
     setPreferences(next);
     savePreferences(next).catch(() => {});
     showToast(
       preferences.language === 'zh'
-        ? 'Gemini 4 Hydrogen 已连接'
-        : 'Gemini 4 Hydrogen connected'
+        ? 'OpenAI 模型已连接'
+        : 'OpenAI connected'
     );
   };
 
@@ -662,7 +662,7 @@ function MainApp() {
             likedIds={likedIds}
             onToggleLanguage={handleToggleLanguage}
             onOpenPreferences={() => setShowPrefs(true)}
-            onQuickSaveGeminiKey={handleQuickSaveGeminiKey}
+            onQuickSaveOpenAiKey={handleQuickSaveOpenAiKey}
             onRecordChatAsk={handleRecordChatAsk}
             onSelectRecipe={setSelectedRecipe}
             onToggleSave={handleToggleSave}

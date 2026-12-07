@@ -108,8 +108,8 @@ export function ForYouScreen({
     if (!isLlmConfigured(preferences)) {
       setStatusMsg(
         isZh
-          ? '请先在「问厨师」连接 Gemini API Key，再回来发掘专属菜单。'
-          : 'Connect your Gemini API key in Ask first so I can curate live recipes for you.'
+          ? '请先在「问厨师」连接 OpenAI API Key，再回来发掘专属菜单。'
+          : 'Connect your OpenAI API key in Ask first so I can curate live recipes for you.'
       );
       return;
     }

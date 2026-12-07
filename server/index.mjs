@@ -1,8 +1,8 @@
 import http from 'node:http';
 
 const PORT = Number(process.env.PORT || 3001);
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
+const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
+const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-6-luna';
 
 function sendJson(res, status, data) {
   res.writeHead(status, {
@@ -192,70 +192,89 @@ async function resolveRealFoodImageUrl(query) {
   return undefined;
 }
 
-function toGeminiContents(messages) {
+function toOpenAiInput(messages) {
   const mapped = [];
   for (const m of messages || []) {
     const text = String(m?.content || '').trim();
     if (!text) continue;
-    const role = m.role === 'assistant' || m.role === 'model' ? 'model' : 'user';
-    if (mapped.length === 0 && role === 'model') continue;
-    const prev = mapped[mapped.length - 1];
-    if (prev && prev.role === role) {
-      prev.parts[0].text += `\n\n${text}`;
-    } else {
-      mapped.push({ role, parts: [{ text }] });
+    const role = m.role === 'assistant' || m.role === 'model' ? 'assistant' : 'user';
+    mapped.push({ role, content: text });
+  }
+  return mapped.length > 0 ? mapped : [{ role: 'user', content: 'Hello' }];
+}
+
+function extractOpenAiText(data) {
+  if (typeof data?.output_text === 'string' && data.output_text.trim()) {
+    return data.output_text.trim();
+  }
+  const chunks = [];
+  for (const item of data?.output || []) {
+    if (item?.type === 'message' && Array.isArray(item.content)) {
+      for (const c of item.content) {
+        if (typeof c?.text === 'string') chunks.push(c.text);
+      }
     }
   }
-  return mapped.length > 0 ? mapped : [{ role: 'user', parts: [{ text: 'Hello' }] }];
+  return chunks.join('').trim();
 }
 
-function extractGeminiText(data) {
-  const parts = data?.candidates?.[0]?.content?.parts;
-  if (!Array.isArray(parts)) return '';
-  return parts
-    .filter((p) => !p?.thought && typeof p?.text === 'string')
-    .map((p) => p.text)
-    .join('')
-    .trim();
-}
-
-function extractGroundingMetadata(data) {
-  const meta = data?.candidates?.[0]?.groundingMetadata;
-  const chunks = Array.isArray(meta?.groundingChunks) ? meta.groundingChunks : [];
+function extractOpenAiWebHits(data) {
   const webHits = [];
   const seen = new Set();
-  for (const ch of chunks) {
-    const uri = ch?.web?.uri;
-    const title = ch?.web?.title;
-    if (!uri || seen.has(uri)) continue;
-    seen.add(uri);
+  const addUrl = (url, title) => {
+    if (!url || seen.has(url)) return;
+    seen.add(url);
     let domain = 'web';
     try {
-      domain = new URL(uri).hostname.replace(/^www\./, '');
+      domain = new URL(url).hostname.replace(/^www\./, '');
     } catch {
       // ignore
     }
     webHits.push({
       title: String(title || domain).trim(),
-      url: uri,
+      url,
       snippet: '',
       domain,
     });
+  };
+
+  for (const src of data?.web_search_sources || []) {
+    if (src?.url) addUrl(src.url, src.title);
     if (webHits.length >= 5) break;
   }
-  const searchedQueries = Array.isArray(meta?.webSearchQueries)
-    ? meta.webSearchQueries.map((q) => String(q)).filter(Boolean)
-    : [];
-  return { webHits, searchedQueries };
+
+  for (const item of data?.output || []) {
+    if (item?.type === 'message' && Array.isArray(item.content)) {
+      for (const c of item.content) {
+        for (const ann of c?.annotations || []) {
+          if (ann?.type === 'url_citation' && ann.url) {
+            addUrl(ann.url, ann.title);
+            if (webHits.length >= 5) break;
+          }
+        }
+      }
+    }
+  }
+
+  const searchedQueries = [];
+  for (const item of data?.output || []) {
+    if (item?.type === 'web_search_call' && item?.action?.query) {
+      searchedQueries.push(String(item.action.query));
+    }
+  }
+  return { webHits: webHits.slice(0, 5), searchedQueries };
 }
 
-function estimateGeminiCostUsd(usage) {
+function estimateOpenAiCostUsd(usage, model = 'gpt-6-luna') {
   if (!usage || typeof usage !== 'object') return 0;
-  const inputTokens = Number(usage.promptTokenCount || 0);
-  const outputTokens =
-    Number(usage.candidatesTokenCount || 0) + Number(usage.thoughtsTokenCount || 0);
-  // Gemini 4 Hydrogen pricing: $1.50 / 1M input tokens, $7.50 / 1M output+thinking tokens
-  return (inputTokens / 1_000_000) * 1.5 + (outputTokens / 1_000_000) * 7.5;
+  const inputTokens = Number(usage.input_tokens || 0);
+  const outputTokens = Number(usage.output_tokens || 0);
+  const m = String(model || '').toLowerCase();
+  // OpenAI published rates:
+  // gpt-6-luna: $0.10 / 1M input, $0.50 / 1M output
+  // gpt-6.1-terra: $1.00 / 1M input, $5.00 / 1M output
+  const [inRate, outRate] = m.includes('luna') ? [0.1, 0.5] : [1.0, 5.0];
+  return (inputTokens / 1_000_000) * inRate + (outputTokens / 1_000_000) * outRate;
 }
 
 function assertServerWithinBudget(prefs = {}) {
@@ -268,59 +287,55 @@ function assertServerWithinBudget(prefs = {}) {
     const isZh = prefs.language === 'zh';
     const err = new Error(
       isZh
-        ? `已达到设定的 $${limit.toFixed(2)} 消费上限（当前约 $${spent.toFixed(3)}）。可在「口味日记 → Gemini 设置」中调整或重置。`
-        : `Reached your $${limit.toFixed(2)} billing limit (estimated $${spent.toFixed(3)} used). Adjust or reset it in Taste Diary → Gemini settings.`
+        ? `已达到设定的 $${limit.toFixed(2)} 消费上限（当前约 $${spent.toFixed(3)}）。可在「口味日记 → OpenAI 设置」中调整或重置。`
+        : `Reached your $${limit.toFixed(2)} billing limit (estimated $${spent.toFixed(3)} used). Adjust or reset it in Taste Diary → OpenAI settings.`
     );
     err.status = 402;
     throw err;
   }
 }
 
-async function callGemini(
+async function callOpenAi(
   systemInstruction,
   messages,
   overrideApiKey,
   overrideModel,
   options = {}
 ) {
-  const apiKey = String(overrideApiKey || GEMINI_API_KEY || '').trim();
+  const apiKey = String(overrideApiKey || OPENAI_API_KEY || '').trim();
   if (!apiKey) {
     throw new Error(
-      'Missing Gemini API key (GEMINI_API_KEY). Paste your AIza... key in the app or set GEMINI_API_KEY on the server.'
+      'Missing OpenAI API key (OPENAI_API_KEY). Paste your sk-... key in the app or set OPENAI_API_KEY on the server.'
     );
   }
-  const model = String(overrideModel || GEMINI_MODEL || 'gemini-4-hydrogen').trim();
+  const model = String(overrideModel || OPENAI_MODEL || 'gpt-6-luna').trim();
   const maxTokens = Math.max(Number(options.maxTokens) || 4096, 2048);
-  const temperature = options.temperature ?? 0.45;
-  const thinkingLevel = options.thinkingLevel || 'low';
-  const useGoogleSearch = Boolean(options.useGoogleSearch);
+  const reasoningEffort = options.reasoningEffort || 'low';
+  const useWebSearch = Boolean(options.useWebSearch);
 
-  const runRequest = async (withSearch) => {
+  const runRequest = async (withSearch, withReasoning) => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 45000);
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        model
-      )}:generateContent`;
       const payload = {
-        systemInstruction: { parts: [{ text: String(systemInstruction || '') }] },
-        contents: toGeminiContents(messages),
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature,
-          maxOutputTokens: maxTokens,
-          thinkingConfig: { thinkingLevel },
-        },
+        model,
+        instructions: String(systemInstruction || ''),
+        input: toOpenAiInput(messages),
+        max_output_tokens: maxTokens,
+        text: { format: { type: 'json_object' } },
       };
+      if (withReasoning) {
+        payload.reasoning = { effort: reasoningEffort };
+      }
       if (withSearch) {
-        payload.tools = [{ google_search: {} }];
+        payload.tools = [{ type: 'web_search' }];
       }
 
-      const res = await fetch(url, {
+      const res = await fetch('https://api.openai.com/v1/responses', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
+          Authorization: `Bearer ${apiKey}`,
         },
         signal: controller.signal,
         body: JSON.stringify(payload),
@@ -328,14 +343,14 @@ async function callGemini(
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data?.error?.message || data?.error || `Gemini API error (${res.status})`;
+        const msg = data?.error?.message || data?.error || `OpenAI API error (${res.status})`;
         const err = new Error(String(msg));
         err.status = res.status;
         throw err;
       }
-      const text = extractGeminiText(data);
-      const { webHits, searchedQueries } = extractGroundingMetadata(data);
-      const estimatedCostUsd = estimateGeminiCostUsd(data?.usageMetadata);
+      const text = extractOpenAiText(data);
+      const { webHits, searchedQueries } = extractOpenAiWebHits(data);
+      const estimatedCostUsd = estimateOpenAiCostUsd(data?.usage, model);
       return { text, webHits, searchedQueries, estimatedCostUsd };
     } finally {
       clearTimeout(timeout);
@@ -343,16 +358,16 @@ async function callGemini(
   };
 
   try {
-    return await runRequest(useGoogleSearch);
+    return await runRequest(useWebSearch, true);
   } catch (err) {
-    // Graceful fallback if a custom model doesn't support google_search + JSON mode together
-    if (
-      useGoogleSearch &&
-      err &&
-      err.status === 400 &&
-      /tool|search|json|mime|unsupported|grounding/i.test(String(err.message || ''))
-    ) {
-      return await runRequest(false);
+    if (err && err.status === 400) {
+      const msg = String(err.message || '');
+      if (useWebSearch && /tool|web_search|json|unsupported/i.test(msg)) {
+        return await runRequest(false, true);
+      }
+      if (/reasoning|effort/i.test(msg)) {
+        return await runRequest(useWebSearch, false);
+      }
     }
     throw err;
   }
@@ -447,14 +462,14 @@ export async function handleApiRequest(req, res) {
       return sendJson(res, 200, {
         ok: true,
         service: 'simmer-agentic-rag-backend',
-        activeProvider: 'gemini',
-        model: GEMINI_MODEL,
-        hasServerKey: Boolean(GEMINI_API_KEY),
+        activeProvider: 'openai',
+        model: OPENAI_MODEL,
+        hasServerKey: Boolean(OPENAI_API_KEY),
         timestamp: Date.now(),
       });
     }
 
-    // 1. Live Recipe Chat (Single-Call Gemini 4 Hydrogen + Native Google Search Grounding)
+    // 1. Live Recipe Chat (Single-Call OpenAI Responses API + Native Web Search)
     if (req.method === 'POST' && parsedUrl.pathname === '/api/chat') {
       const body = await readBody(req);
       const query = String(body.query || '').trim();
@@ -490,7 +505,7 @@ export async function handleApiRequest(req, res) {
 
       const systemInstruction = `You are Meow Café's personal cooking agent with persistent Taste Memory for a beginner cook.
 ${langRule}
-Use Google Search grounding whenever helpful to verify authentic proportions, baking temperatures, or trending café drinks.
+Use web search whenever helpful to verify authentic proportions, baking temperatures, or trending café drinks.
 FLEXIBLE RECIPE & LIKED/SAVED FAVORITES RULE:
 - Below are the ONLY recipes the user has already Liked or Saved to their Cookbook (their kept recipes): ${favoriteRecipesSummary}
 - ONLY when the user asks for a dish that matches one of their Liked or Saved recipes AND they are NOT asking for a tweak, change, or different style: set "matchedFavoriteRecipeId" to that exact recipe's "id" (and set "recipe": null) so the app shows their exact kept recipe without duplicating or altering it.
@@ -545,12 +560,12 @@ Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText)
         { role: 'user', content: query },
       ];
 
-      const { text, webHits, estimatedCostUsd } = await callGemini(
+      const { text, webHits, estimatedCostUsd } = await callOpenAi(
         systemInstruction,
         messages,
-        prefs.geminiApiKey,
-        prefs.geminiModel,
-        { maxTokens: 4096, temperature: 0.45, thinkingLevel: 'low', useGoogleSearch: true }
+        prefs.openaiApiKey,
+        prefs.openaiModel,
+        { maxTokens: 4096, reasoningEffort: 'low', useWebSearch: true }
       );
       const parsed = parseJsonObject(text);
       if (!parsed) {
@@ -608,7 +623,7 @@ Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText)
       });
     }
 
-    // 2. Single-Call Gemini 4 Hydrogen Recommendations + Native Google Search Grounding + Real Food Photos
+    // 2. Single-Call OpenAI Recommendations + Native Web Search + Real Food Photos
     if (req.method === 'POST' && parsedUrl.pathname === '/api/recommend') {
       const body = await readBody(req);
       const { preferences = {}, learnedTaste = {}, likedRecipes = [], excludeTitles = [] } = body;
@@ -623,7 +638,7 @@ Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText)
 
       const recommendPrompt = `You are Meow Café's personal food curator.
 ${langRule}
-Read the user's real interaction signals and Taste Memory, reason about their flavor/texture/effort preferences like a perceptive foodie friend, use Google Search grounding to verify authentic recipes when helpful, and generate 3 cohesive, beginner-friendly recipes they will genuinely crave next.
+Read the user's real interaction signals and Taste Memory, reason about their flavor/texture/effort preferences like a perceptive foodie friend, use web search to verify authentic recipes when helpful, and generate 3 cohesive, beginner-friendly recipes they will genuinely crave next.
 
 User signals:
 ${signalsText}
@@ -659,7 +674,7 @@ Return STRICT valid JSON only:
   ]
 }`;
 
-      const { text: genRaw, webHits, searchedQueries, estimatedCostUsd } = await callGemini(
+      const { text: genRaw, webHits, searchedQueries, estimatedCostUsd } = await callOpenAi(
         recommendPrompt,
         [
           {
@@ -667,9 +682,9 @@ Return STRICT valid JSON only:
             content: 'Analyze my taste history and curate 3 cohesive, verified recipes for me now.',
           },
         ],
-        preferences.geminiApiKey,
-        preferences.geminiModel,
-        { maxTokens: 4096, temperature: 0.5, thinkingLevel: 'low', useGoogleSearch: true }
+        preferences.openaiApiKey,
+        preferences.openaiModel,
+        { maxTokens: 4096, reasoningEffort: 'low', useWebSearch: true }
       );
       const genParsed = parseJsonObject(genRaw) || {};
       const tasteInsight =
@@ -721,12 +736,12 @@ If the user reveals a lasting preference or favorite swap (e.g. "prefers oat mil
 Return STRICT valid JSON only (no ** asterisks):
 {"replyText":"...","memoryUpdate":null,"shouldUpdate":true,"recipe":{"title":"...","servings":2,"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"..."}]}}`;
 
-      const { text, estimatedCostUsd } = await callGemini(
+      const { text, estimatedCostUsd } = await callOpenAi(
         systemInstruction,
         [{ role: 'user', content: String(message) }],
-        preferences.geminiApiKey,
-        preferences.geminiModel,
-        { maxTokens: 4096, temperature: 0.3, thinkingLevel: 'low', useGoogleSearch: false }
+        preferences.openaiApiKey,
+        preferences.openaiModel,
+        { maxTokens: 4096, reasoningEffort: 'low', useWebSearch: false }
       );
       const parsed = parseJsonObject(text);
       const shouldUpdate = Boolean(parsed?.shouldUpdate && parsed?.recipe);
@@ -767,12 +782,12 @@ Translate ALL human-readable text values in the provided JSON object into ${
 Preserve the EXACT JSON structure, all keys, all IDs, numbers, emojis, URLs, and enum values.
 Return ONLY valid JSON matching the exact input shape.`;
 
-      const { text, estimatedCostUsd } = await callGemini(
+      const { text, estimatedCostUsd } = await callOpenAi(
         systemInstruction,
         [{ role: 'user', content: JSON.stringify(payload) }],
-        preferences.geminiApiKey,
-        preferences.geminiModel,
-        { maxTokens: 4096, temperature: 0.1, thinkingLevel: 'low', useGoogleSearch: false }
+        preferences.openaiApiKey,
+        preferences.openaiModel,
+        { maxTokens: 4096, reasoningEffort: 'low', useWebSearch: false }
       );
       const parsed = parseJsonObject(text);
       if (!parsed) return sendJson(res, 500, { error: 'Translation returned invalid JSON' });
@@ -794,6 +809,6 @@ const isDirectRun =
 if (isDirectRun) {
   const server = http.createServer(handleApiRequest);
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Simmer Agentic RAG backend running on http://0.0.0.0:${PORT} (model: ${GEMINI_MODEL})`);
+    console.log(`Simmer Agentic RAG backend running on http://0.0.0.0:${PORT} (model: ${OPENAI_MODEL})`);
   });
 }

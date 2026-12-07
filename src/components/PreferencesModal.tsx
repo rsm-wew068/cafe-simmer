@@ -15,8 +15,8 @@ import {
   UserPreferences,
 } from '../types/recipe';
 import {
-  DEFAULT_GEMINI_MODEL,
-  GEMINI_MODEL_PRESETS,
+  DEFAULT_OPENAI_MODEL,
+  OPENAI_MODEL_PRESETS,
 } from '../services/llmRecipeService';
 import { getT } from '../i18n/translations';
 import { COLORS, FONTS, RADIUS, SPACING } from '../theme/theme';
@@ -60,9 +60,9 @@ export function PreferencesModal({
   const [avoidText, setAvoidText] = useState(
     preferences.avoidIngredients.join(', ')
   );
-  const [geminiApiKey, setGeminiApiKey] = useState(preferences.geminiApiKey || '');
-  const [geminiModel, setGeminiModel] = useState(
-    preferences.geminiModel || DEFAULT_GEMINI_MODEL
+  const [openaiApiKey, setOpenaiApiKey] = useState(preferences.openaiApiKey || '');
+  const [openaiModel, setOpenaiModel] = useState(
+    preferences.openaiModel || DEFAULT_OPENAI_MODEL
   );
   const [spendingLimitText, setSpendingLimitText] = useState(
     String(preferences.spendingLimitUsd ?? 1)
@@ -75,8 +75,8 @@ export function PreferencesModal({
     if (visible) {
       setTasteNotes(preferences.tasteNotes || '');
       setAvoidText(preferences.avoidIngredients.join(', '));
-      setGeminiApiKey(preferences.geminiApiKey || '');
-      setGeminiModel(preferences.geminiModel || DEFAULT_GEMINI_MODEL);
+      setOpenaiApiKey(preferences.openaiApiKey || '');
+      setOpenaiModel(preferences.openaiModel || DEFAULT_OPENAI_MODEL);
       setSpendingLimitText(String(preferences.spendingLimitUsd ?? 1));
       setEstimatedSpend(preferences.estimatedSpendUsd ?? 0);
       setBackendUrl(preferences.backendUrl || '');
@@ -104,8 +104,8 @@ export function PreferencesModal({
       ...preferences,
       tasteNotes: tasteNotes.trim(),
       avoidIngredients,
-      geminiApiKey: geminiApiKey.trim(),
-      geminiModel: geminiModel.trim() || DEFAULT_GEMINI_MODEL,
+      openaiApiKey: openaiApiKey.trim(),
+      openaiModel: openaiModel.trim() || DEFAULT_OPENAI_MODEL,
       spendingLimitUsd,
       estimatedSpendUsd: estimatedSpend,
       backendUrl: backendUrl.trim(),
@@ -222,33 +222,33 @@ export function PreferencesModal({
             )}
           </View>
 
-          {/* Gemini AI Settings */}
+          {/* OpenAI Settings */}
           <View style={styles.aiCard}>
             <View style={styles.aiHeader}>
               <Ionicons name="sparkles-outline" size={16} color={COLORS.plum} />
               <Text style={styles.aiTitle}>
-                {isZh ? 'Gemini 模型设置' : 'Google Gemini API'}
+                {isZh ? 'OpenAI 模型设置' : 'OpenAI API'}
               </Text>
             </View>
             <Text style={styles.hint}>
               {isZh
-                ? '使用你的 Gemini API Key (AIza...) + 原生 Google 搜索接地，默认模型 gemini-4-hydrogen。'
-                : 'Uses your Gemini API key (AIza...) + native Google Search grounding (default: gemini-4-hydrogen).'}
+                ? '使用你的 OpenAI API Key (sk-...) + 内置联网搜索（低推理模式，默认 gpt-6-luna）。'
+                : 'Uses your OpenAI API key (sk-...) + built-in web search (reasoning: low, default: gpt-6-luna).'}
             </Text>
 
             <TextInput
               style={styles.input}
-              placeholder="Gemini API Key (AIza...)"
+              placeholder="OpenAI API Key (sk-...)"
               placeholderTextColor={COLORS.inkMuted}
-              value={geminiApiKey}
-              onChangeText={setGeminiApiKey}
+              value={openaiApiKey}
+              onChangeText={setOpenaiApiKey}
               autoCapitalize="none"
               autoCorrect={false}
               secureTextEntry
             />
             <View style={styles.rowWrap}>
-              {GEMINI_MODEL_PRESETS.map((preset) => {
-                const active = geminiModel === preset.id;
+              {OPENAI_MODEL_PRESETS.map((preset) => {
+                const active = openaiModel === preset.id;
                 return (
                   <TouchableOpacity
                     key={preset.id}
@@ -256,7 +256,7 @@ export function PreferencesModal({
                       styles.chip,
                       active && { backgroundColor: COLORS.plum, borderColor: COLORS.plum },
                     ]}
-                    onPress={() => setGeminiModel(preset.id)}
+                    onPress={() => setOpenaiModel(preset.id)}
                   >
                     <Text
                       style={[
@@ -273,10 +273,10 @@ export function PreferencesModal({
             </View>
             <TextInput
               style={styles.input}
-              placeholder="Custom Gemini Model ID (e.g. gemini-4-hydrogen)"
+              placeholder="Custom OpenAI Model ID (e.g. gpt-6-luna or gpt-6.1-terra)"
               placeholderTextColor={COLORS.inkMuted}
-              value={geminiModel}
-              onChangeText={setGeminiModel}
+              value={openaiModel}
+              onChangeText={setOpenaiModel}
               autoCapitalize="none"
               autoCorrect={false}
             />
@@ -312,15 +312,15 @@ export function PreferencesModal({
             />
           </View>
 
-          {/* Full Reset Everything (Wipes chats, AI memory, event log, likes, saves, recs & groceries; keeps Gemini key) */}
+          {/* Full Reset Everything (Wipes chats, AI memory, event log, likes, saves, recs & groceries; keeps OpenAI key) */}
           <View style={styles.dangerCard}>
             <Text style={styles.dangerTitle}>
               {isZh ? '清空全部数据并重新开始' : 'Start Fresh (Reset Everything)'}
             </Text>
             <Text style={styles.hint}>
               {isZh
-                ? '清空所有历史对话、AI 口味记忆、推荐、收藏、喜欢和购物单（会保留你的 Gemini API Key）。'
-                : 'Wipes all chat history, AI taste memory, event logs, recommendations, saves, likes & groceries (keeps your Gemini API key).'}
+                ? '清空所有历史对话、AI 口味记忆、推荐、收藏、喜欢和购物单（会保留你的 OpenAI API Key）。'
+                : 'Wipes all chat history, AI taste memory, event logs, recommendations, saves, likes & groceries (keeps your OpenAI API key).'}
             </Text>
             <TouchableOpacity
               style={[

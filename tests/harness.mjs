@@ -71,7 +71,7 @@ await test('No deprecated SafeAreaView imports & no fake % Match badges', () => 
   }
 });
 
-await test('Gemini 4 Hydrogen LLM requires Gemini API key, uses thinkingLevel low, and enforces $1 billing limit', async () => {
+await test('OpenAI LLM requires OpenAI API key, uses reasoning effort low, and enforces $1 billing limit', async () => {
   const emptyPrefs = {
     language: 'en',
     skillLevel: 'Total Beginner',
@@ -79,18 +79,18 @@ await test('Gemini 4 Hydrogen LLM requires Gemini API key, uses thinkingLevel lo
     favoriteCuisines: [],
     maxCookMinutes: 30,
     avoidIngredients: [],
-    geminiApiKey: '',
-    geminiModel: 'gemini-4-hydrogen',
+    openaiApiKey: '',
+    openaiModel: 'gpt-6-luna',
     spendingLimitUsd: 1,
     estimatedSpendUsd: 0,
     backendUrl: '',
   };
   assert.equal(isLlmConfigured(emptyPrefs), false);
-  assert.equal(isLlmConfigured({ ...emptyPrefs, geminiApiKey: 'AIza_test' }), true);
+  assert.equal(isLlmConfigured({ ...emptyPrefs, openaiApiKey: 'sk-test' }), true);
 
   await assert.rejects(
     () => chatWithLlmWebSearch('starbucks tiramisu velvet latte', [], emptyPrefs, DEFAULT_LEARNED_TASTE),
-    /Gemini API key/i
+    /OpenAI API key/i
   );
 
   await assert.rejects(
@@ -98,7 +98,7 @@ await test('Gemini 4 Hydrogen LLM requires Gemini API key, uses thinkingLevel lo
       chatWithLlmWebSearch(
         'matcha latte',
         [],
-        { ...emptyPrefs, geminiApiKey: 'AIza_test', spendingLimitUsd: 1, estimatedSpendUsd: 1.0 },
+        { ...emptyPrefs, openaiApiKey: 'sk-test', spendingLimitUsd: 1, estimatedSpendUsd: 1.0 },
         DEFAULT_LEARNED_TASTE
       ),
     /billing limit/i
@@ -106,8 +106,8 @@ await test('Gemini 4 Hydrogen LLM requires Gemini API key, uses thinkingLevel lo
 
   const serverSrc = fs.readFileSync(path.join(ROOT, 'server/index.mjs'), 'utf8');
   const llmSrc = fs.readFileSync(path.join(ROOT, 'src/services/llmRecipeService.ts'), 'utf8');
-  assert.ok(!serverSrc.includes("thinkingLevel: 'medium'"), 'Server should use thinkingLevel low everywhere');
-  assert.ok(!llmSrc.includes("thinkingLevel: 'medium'"), 'Client should use thinkingLevel low everywhere');
+  assert.ok(serverSrc.includes("reasoningEffort: 'low'"), 'Server should use reasoningEffort low');
+  assert.ok(llmSrc.includes("reasoningEffort: 'low'"), 'Client should use reasoningEffort low');
 });
 
 await test('Zero-like cold start has NO fake recommendation reason; liking a recipe trains recommendations', () => {
@@ -148,7 +148,7 @@ await test('Structured Event Log records asks ("milk tea", "pad thai"), saves, e
   assert.equal(profile.events[2].summary, 'milk tea');
 });
 
-await test('Single-call Gemini 4 Hydrogen: native Google Search grounding, no DuckDuckGo scraping, liked/saved favorites only', () => {
+await test('Single-call OpenAI Responses API: native web_search, no DuckDuckGo scraping, liked/saved favorites only', () => {
   const llmSrc = fs.readFileSync(path.join(ROOT, 'src/services/llmRecipeService.ts'), 'utf8');
   const serverSrc = fs.readFileSync(path.join(ROOT, 'server/index.mjs'), 'utf8');
   const chatScreenSrc = fs.readFileSync(path.join(ROOT, 'src/screens/ChatScreen.tsx'), 'utf8');
@@ -156,8 +156,8 @@ await test('Single-call Gemini 4 Hydrogen: native Google Search grounding, no Du
   assert.ok(!llmSrc.includes('findMatchingKnownRecipe'), 'Rule-based findMatchingKnownRecipe should be removed');
   assert.ok(!serverSrc.includes('html.duckduckgo.com'), 'Legacy DuckDuckGo HTML scraping should be removed');
   assert.ok(!serverSrc.includes('/api/consolidate-memory'), 'Background memory consolidation endpoint should be removed');
-  assert.ok(serverSrc.includes('google_search'), 'Server should use native Gemini Google Search grounding');
-  assert.ok(llmSrc.includes('google_search'), 'Client fallback should use native Gemini Google Search grounding');
+  assert.ok(serverSrc.includes("type: 'web_search'"), 'Server should use OpenAI native web_search');
+  assert.ok(llmSrc.includes("type: 'web_search'"), 'Client fallback should use OpenAI native web_search');
   assert.ok(llmSrc.includes('matchedFavoriteRecipeId'), 'Client should support LLM-chosen liked/saved favorite matching');
   assert.ok(serverSrc.includes('matchedFavoriteRecipeId'), 'Server should support LLM-chosen liked/saved favorite matching');
   assert.ok(
