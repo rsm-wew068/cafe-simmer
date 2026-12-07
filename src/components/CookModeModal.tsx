@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Alert,
+  AppState,
   Modal,
   Platform,
   ScrollView,
@@ -11,11 +13,23 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useKeepAwake } from 'expo-keep-awake';
 import * as Haptics from 'expo-haptics';
+import * as Notifications from 'expo-notifications';
 import { Ionicons } from '@expo/vector-icons';
 import { Language, Recipe } from '../types/recipe';
 import { detectAllTimersFromText } from '../data/cookingGlossary';
 import { getT } from '../i18n/translations';
 import { COLORS, RADIUS, SPACING } from '../theme/theme';
+
+if (Platform.OS !== 'web') {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    }),
+  });
+}
 
 interface CookModeModalProps {
   recipe: Recipe | null;
@@ -61,20 +75,105 @@ export function CookModeModal({
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerDone, setTimerDone] = useState(false);
 
+  const endTimeMsRef = useRef<number | null>(null);
+  const scheduledNotifIdRef = useRef<string | null>(null);
+  const alertedFinishRef = useRef<boolean>(false);
+
   const currentStep = recipe?.steps[stepIdx];
   const detectedTimers = currentStep
     ? detectAllTimersFromText(currentStep.instruction)
     : [];
+
+  const cancelScheduledTimerNotification = useCallback(async () => {
+    const id = scheduledNotifIdRef.current;
+    scheduledNotifIdRef.current = null;
+    if (id && Platform.OS !== 'web') {
+      try {
+        await Notifications.cancelScheduledNotificationAsync(id);
+      } catch {
+        // ignore if already fired or cancelled
+      }
+    }
+  }, []);
+
+  const scheduleTimerNotification = useCallback(
+    async (seconds: number, label: string) => {
+      if (Platform.OS === 'web' || seconds < 1) return;
+      await cancelScheduledTimerNotification();
+      try {
+        const existing = await Notifications.getPermissionsAsync();
+        let status = existing.status;
+        if (status !== 'granted') {
+          const asked = await Notifications.requestPermissionsAsync();
+          status = asked.status;
+        }
+        if (status !== 'granted') return;
+
+        const notifId = await Notifications.scheduleNotificationAsync({
+          content: {
+            title: isZh ? 'Meow Café · 计时结束！' : 'Meow Café · Timer Done!',
+            body: isZh
+              ? `${recipe?.title || ''}（${label || '厨房计时器'}）时间到了！`
+              : `${recipe?.title || ''} (${label || 'Kitchen Timer'}) is ready!`,
+            sound: 'default',
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+            seconds: Math.max(1, Math.round(seconds)),
+            repeats: false,
+          },
+        });
+        scheduledNotifIdRef.current = notifId;
+      } catch {
+        // graceful no-op if notifications unavailable
+      }
+    },
+    [cancelScheduledTimerNotification, isZh, recipe?.title]
+  );
+
+  const triggerTimerFinishedFeedback = useCallback(() => {
+    if (alertedFinishRef.current) return;
+    alertedFinishRef.current = true;
+    scheduledNotifIdRef.current = null;
+    if (Platform.OS !== 'web') {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setTimeout(() => {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }, 240);
+      setTimeout(() => {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }, 480);
+    }
+    Alert.alert(
+      isZh ? '计时结束！' : 'Timer Done!',
+      isZh
+        ? `${recipe?.title || ''} · ${timerLabelActive || '当前步骤'}时间到了。`
+        : `${recipe?.title || ''} · ${timerLabelActive || 'Step timer'} is finished.`
+    );
+  }, [isZh, recipe?.title, timerLabelActive]);
 
   useEffect(() => {
     if (recipe) {
       setStepIdx(0);
       setFinished(false);
       setShowIngredients(false);
+    } else {
+      endTimeMsRef.current = null;
+      cancelScheduledTimerNotification();
     }
-  }, [recipe?.id]);
+  }, [recipe?.id, cancelScheduledTimerNotification]);
 
   useEffect(() => {
+    return () => {
+      endTimeMsRef.current = null;
+      cancelScheduledTimerNotification();
+    };
+  }, [cancelScheduledTimerNotification]);
+
+  useEffect(() => {
+    endTimeMsRef.current = null;
+    alertedFinishRef.current = false;
+    cancelScheduledTimerNotification();
     const primaryDetected = currentStep
       ? detectAllTimersFromText(currentStep.instruction)[0]
       : undefined;
@@ -91,39 +190,91 @@ export function CookModeModal({
     setTimerLabelActive(lbl);
     setTimerRunning(false);
     setTimerDone(false);
-  }, [stepIdx, recipe?.id, isZh]);
+  }, [stepIdx, recipe?.id, isZh, cancelScheduledTimerNotification]);
 
+  // Wall-clock accurate countdown (survives app backgrounding & screen lock)
   useEffect(() => {
     if (!timerRunning) return;
-    const id = setInterval(() => {
-      setTimerRemaining((prev) => {
-        if (prev <= 1) {
-          setTimerRunning(false);
-          setTimerDone(true);
-          if (Platform.OS !== 'web') {
-            Haptics.notificationAsync(
-              Haptics.NotificationFeedbackType.Success
-            ).catch(() => {});
-          }
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(id);
-  }, [timerRunning]);
+
+    const syncRemaining = () => {
+      if (!endTimeMsRef.current) return;
+      const left = Math.max(0, Math.ceil((endTimeMsRef.current - Date.now()) / 1000));
+      setTimerRemaining(left);
+      if (left <= 0) {
+        endTimeMsRef.current = null;
+        setTimerRunning(false);
+        setTimerDone(true);
+        triggerTimerFinishedFeedback();
+      }
+    };
+
+    syncRemaining();
+    const id = setInterval(syncRemaining, 500);
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') syncRemaining();
+    });
+
+    return () => {
+      clearInterval(id);
+      appSub.remove();
+    };
+  }, [timerRunning, triggerTimerFinishedFeedback]);
 
   if (!recipe) return null;
 
   const totalSteps = recipe.steps.length;
   const progressPct = ((stepIdx + 1) / totalSteps) * 100;
 
-  const startQuickTimer = (seconds: number, label?: string, autoStart = true) => {
-    setTimerInitial(seconds);
+  const beginCountdown = (seconds: number, label: string) => {
+    if (seconds <= 0) return;
+    alertedFinishRef.current = false;
+    endTimeMsRef.current = Date.now() + seconds * 1000;
     setTimerRemaining(seconds);
-    if (label) setTimerLabelActive(label);
     setTimerDone(false);
-    setTimerRunning(autoStart);
+    setTimerRunning(true);
+    scheduleTimerNotification(seconds, label);
+  };
+
+  const pauseCountdown = () => {
+    if (endTimeMsRef.current) {
+      const left = Math.max(0, Math.ceil((endTimeMsRef.current - Date.now()) / 1000));
+      setTimerRemaining(left);
+    }
+    endTimeMsRef.current = null;
+    setTimerRunning(false);
+    cancelScheduledTimerNotification();
+  };
+
+  const resetCountdown = () => {
+    endTimeMsRef.current = null;
+    alertedFinishRef.current = false;
+    setTimerRunning(false);
+    setTimerDone(false);
+    setTimerRemaining(timerInitial);
+    cancelScheduledTimerNotification();
+  };
+
+  const startQuickTimer = (seconds: number, label?: string, autoStart = true) => {
+    const nextLabel = label || timerLabelActive || (isZh ? '厨房计时器' : 'Kitchen Timer');
+    setTimerInitial(seconds);
+    setTimerLabelActive(nextLabel);
+    if (autoStart) {
+      beginCountdown(seconds, nextLabel);
+    } else {
+      endTimeMsRef.current = null;
+      alertedFinishRef.current = false;
+      setTimerRemaining(seconds);
+      setTimerDone(false);
+      setTimerRunning(false);
+      cancelScheduledTimerNotification();
+    }
+  };
+
+  const handleCloseModal = () => {
+    endTimeMsRef.current = null;
+    setTimerRunning(false);
+    cancelScheduledTimerNotification();
+    onClose();
   };
 
   const handleNext = () => {
@@ -133,6 +284,9 @@ export function CookModeModal({
     if (stepIdx < totalSteps - 1) {
       setStepIdx((i) => i + 1);
     } else {
+      endTimeMsRef.current = null;
+      setTimerRunning(false);
+      cancelScheduledTimerNotification();
       setFinished(true);
       onMarkCooked(recipe);
       if (Platform.OS !== 'web') {
@@ -148,7 +302,7 @@ export function CookModeModal({
       <KeepAwakeHelper />
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+          <TouchableOpacity onPress={handleCloseModal} style={styles.closeBtn}>
             <Ionicons name="close" size={22} color={COLORS.white} />
           </TouchableOpacity>
           <View style={styles.headerCenter}>
@@ -275,11 +429,12 @@ export function CookModeModal({
                           timerRunning && { backgroundColor: COLORS.saffron },
                         ]}
                         onPress={() => {
-                          if (timerRemaining === 0) {
-                            setTimerRemaining(timerInitial);
-                            setTimerDone(false);
+                          if (timerRunning) {
+                            pauseCountdown();
+                          } else {
+                            const secsToRun = timerRemaining === 0 ? timerInitial : timerRemaining;
+                            beginCountdown(secsToRun, timerLabelActive);
                           }
-                          setTimerRunning((r) => !r);
                         }}
                       >
                         <Ionicons
@@ -300,11 +455,7 @@ export function CookModeModal({
 
                       <TouchableOpacity
                         style={styles.timerResetBtn}
-                        onPress={() => {
-                          setTimerRunning(false);
-                          setTimerDone(false);
-                          setTimerRemaining(timerInitial);
-                        }}
+                        onPress={resetCountdown}
                       >
                         <Ionicons name="refresh" size={18} color="#E6DDD3" />
                       </TouchableOpacity>
