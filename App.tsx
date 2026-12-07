@@ -35,6 +35,7 @@ import {
 import {
   isLlmConfigured,
   needsTranslationForLanguage,
+  setSpendListener,
   translateAppContentWithLlm,
 } from './src/services/llmRecipeService';
 import { resolveRealFoodImageUrl } from './src/services/foodImageService';
@@ -85,6 +86,18 @@ function MainApp() {
   const resetGenRef = useRef(0);
 
   const t = getT(preferences.language);
+
+  useEffect(() => {
+    setSpendListener((deltaUsd) => {
+      setPreferences((prev) => {
+        const nextSpend = Number(((prev.estimatedSpendUsd || 0) + deltaUsd).toFixed(6));
+        const updated = { ...prev, estimatedSpendUsd: nextSpend };
+        savePreferences(updated).catch(() => {});
+        return updated;
+      });
+    });
+    return () => setSpendListener(null);
+  }, []);
 
   useEffect(() => {
     loadAppState().then((state) => {

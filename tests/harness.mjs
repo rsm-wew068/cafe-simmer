@@ -71,7 +71,7 @@ await test('No deprecated SafeAreaView imports & no fake % Match badges', () => 
   }
 });
 
-await test('Gemini 4 Hydrogen LLM requires Gemini API key and defaults to gemini-4-hydrogen', async () => {
+await test('Gemini 4 Hydrogen LLM requires Gemini API key, uses thinkingLevel low, and enforces $1 billing limit', async () => {
   const emptyPrefs = {
     language: 'en',
     skillLevel: 'Total Beginner',
@@ -81,6 +81,8 @@ await test('Gemini 4 Hydrogen LLM requires Gemini API key and defaults to gemini
     avoidIngredients: [],
     geminiApiKey: '',
     geminiModel: 'gemini-4-hydrogen',
+    spendingLimitUsd: 1,
+    estimatedSpendUsd: 0,
     backendUrl: '',
   };
   assert.equal(isLlmConfigured(emptyPrefs), false);
@@ -90,6 +92,22 @@ await test('Gemini 4 Hydrogen LLM requires Gemini API key and defaults to gemini
     () => chatWithLlmWebSearch('starbucks tiramisu velvet latte', [], emptyPrefs, DEFAULT_LEARNED_TASTE),
     /Gemini API key/i
   );
+
+  await assert.rejects(
+    () =>
+      chatWithLlmWebSearch(
+        'matcha latte',
+        [],
+        { ...emptyPrefs, geminiApiKey: 'AIza_test', spendingLimitUsd: 1, estimatedSpendUsd: 1.0 },
+        DEFAULT_LEARNED_TASTE
+      ),
+    /billing limit/i
+  );
+
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server/index.mjs'), 'utf8');
+  const llmSrc = fs.readFileSync(path.join(ROOT, 'src/services/llmRecipeService.ts'), 'utf8');
+  assert.ok(!serverSrc.includes("thinkingLevel: 'medium'"), 'Server should use thinkingLevel low everywhere');
+  assert.ok(!llmSrc.includes("thinkingLevel: 'medium'"), 'Client should use thinkingLevel low everywhere');
 });
 
 await test('Zero-like cold start has NO fake recommendation reason; liking a recipe trains recommendations', () => {

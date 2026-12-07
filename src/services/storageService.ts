@@ -49,6 +49,8 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   avoidIngredients: [],
   geminiApiKey: '',
   geminiModel: 'gemini-4-hydrogen',
+  spendingLimitUsd: 1,
+  estimatedSpendUsd: 0,
   backendUrl: DEFAULT_BACKEND_URL,
 };
 
@@ -112,6 +114,12 @@ export async function loadAppState(): Promise<PersistedAppState> {
 
     if (!parsedPrefs.geminiModel || !String(parsedPrefs.geminiModel).trim()) {
       parsedPrefs.geminiModel = DEFAULT_PREFERENCES.geminiModel;
+    }
+    if (typeof parsedPrefs.spendingLimitUsd !== 'number' || Number.isNaN(parsedPrefs.spendingLimitUsd)) {
+      parsedPrefs.spendingLimitUsd = 1;
+    }
+    if (typeof parsedPrefs.estimatedSpendUsd !== 'number' || Number.isNaN(parsedPrefs.estimatedSpendUsd)) {
+      parsedPrefs.estimatedSpendUsd = 0;
     }
 
     return {
@@ -189,6 +197,8 @@ export async function clearAllAppData(currentPrefs: UserPreferences): Promise<Us
     language: currentPrefs.language,
     geminiApiKey: currentPrefs.geminiApiKey,
     geminiModel: currentPrefs.geminiModel,
+    spendingLimitUsd: currentPrefs.spendingLimitUsd ?? 1,
+    estimatedSpendUsd: currentPrefs.estimatedSpendUsd ?? 0,
     backendUrl: currentPrefs.backendUrl,
     tasteNotes: '',
     avoidIngredients: [],

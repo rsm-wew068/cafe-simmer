@@ -249,6 +249,33 @@ function extractGroundingMetadata(data) {
   return { webHits, searchedQueries };
 }
 
+function estimateGeminiCostUsd(usage) {
+  if (!usage || typeof usage !== 'object') return 0;
+  const inputTokens = Number(usage.promptTokenCount || 0);
+  const outputTokens =
+    Number(usage.candidatesTokenCount || 0) + Number(usage.thoughtsTokenCount || 0);
+  // Gemini 4 Hydrogen pricing: $1.50 / 1M input tokens, $7.50 / 1M output+thinking tokens
+  return (inputTokens / 1_000_000) * 1.5 + (outputTokens / 1_000_000) * 7.5;
+}
+
+function assertServerWithinBudget(prefs = {}) {
+  const limit =
+    typeof prefs.spendingLimitUsd === 'number' && !Number.isNaN(prefs.spendingLimitUsd)
+      ? prefs.spendingLimitUsd
+      : 1;
+  const spent = Number(prefs.estimatedSpendUsd || 0);
+  if (limit > 0 && spent >= limit) {
+    const isZh = prefs.language === 'zh';
+    const err = new Error(
+      isZh
+        ? `已达到设定的 $${limit.toFixed(2)} 消费上限（当前约 $${spent.toFixed(3)}）。可在「口味日记 → Gemini 设置」中调整或重置。`
+        : `Reached your $${limit.toFixed(2)} billing limit (estimated $${spent.toFixed(3)} used). Adjust or reset it in Taste Diary → Gemini settings.`
+    );
+    err.status = 402;
+    throw err;
+  }
+}
+
 async function callGemini(
   systemInstruction,
   messages,
@@ -308,7 +335,8 @@ async function callGemini(
       }
       const text = extractGeminiText(data);
       const { webHits, searchedQueries } = extractGroundingMetadata(data);
-      return { text, webHits, searchedQueries };
+      const estimatedCostUsd = estimateGeminiCostUsd(data?.usageMetadata);
+      return { text, webHits, searchedQueries, estimatedCostUsd };
     } finally {
       clearTimeout(timeout);
     }
@@ -440,6 +468,7 @@ export async function handleApiRequest(req, res) {
         : [];
       const isZh = prefs.language === 'zh';
       if (!query) return sendJson(res, 400, { error: 'Missing query' });
+      assertServerWithinBudget(prefs);
 
       const lastRecipe = [...history].reverse().find((m) => m.recipe)?.recipe;
       const favoriteRecipesSummary =
@@ -516,7 +545,7 @@ Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText)
         { role: 'user', content: query },
       ];
 
-      const { text, webHits } = await callGemini(
+      const { text, webHits, estimatedCostUsd } = await callGemini(
         systemInstruction,
         messages,
         prefs.geminiApiKey,
@@ -530,6 +559,7 @@ Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText)
           recipes: [],
           webHits,
           suggestions: [],
+          estimatedCostUsd,
         });
       }
 
@@ -574,6 +604,7 @@ Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText)
         webHits: matchedFavorite ? [] : webHits,
         suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions.slice(0, 3) : [],
         memoryUpdate,
+        estimatedCostUsd,
       });
     }
 
@@ -581,6 +612,7 @@ Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText)
     if (req.method === 'POST' && parsedUrl.pathname === '/api/recommend') {
       const body = await readBody(req);
       const { preferences = {}, learnedTaste = {}, likedRecipes = [], excludeTitles = [] } = body;
+      assertServerWithinBudget(preferences);
       const events = Array.isArray(learnedTaste.events) ? learnedTaste.events : [];
       const isZh = preferences.language === 'zh';
       const signalsText = formatWeightedSignals(events, likedRecipes);
@@ -627,7 +659,7 @@ Return STRICT valid JSON only:
   ]
 }`;
 
-      const { text: genRaw, webHits, searchedQueries } = await callGemini(
+      const { text: genRaw, webHits, searchedQueries, estimatedCostUsd } = await callGemini(
         recommendPrompt,
         [
           {
@@ -637,7 +669,7 @@ Return STRICT valid JSON only:
         ],
         preferences.geminiApiKey,
         preferences.geminiModel,
-        { maxTokens: 4096, temperature: 0.5, thinkingLevel: 'medium', useGoogleSearch: true }
+        { maxTokens: 4096, temperature: 0.5, thinkingLevel: 'low', useGoogleSearch: true }
       );
       const genParsed = parseJsonObject(genRaw) || {};
       const tasteInsight =
@@ -661,6 +693,7 @@ Return STRICT valid JSON only:
         tasteInsight,
         recipes: enriched,
         searchedQueries,
+        estimatedCostUsd,
       });
     }
 
@@ -670,6 +703,7 @@ Return STRICT valid JSON only:
       const { recipe, message, preferences = {} } = body;
       const isZh = preferences.language === 'zh';
       if (!recipe || !message) return sendJson(res, 400, { error: 'Missing recipe or message' });
+      assertServerWithinBudget(preferences);
 
       const systemInstruction = `You are a personal cooking agent editing a recipe in ${
         isZh ? 'Simplified Chinese' : 'English'
@@ -687,7 +721,7 @@ If the user reveals a lasting preference or favorite swap (e.g. "prefers oat mil
 Return STRICT valid JSON only (no ** asterisks):
 {"replyText":"...","memoryUpdate":null,"shouldUpdate":true,"recipe":{"title":"...","servings":2,"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"..."}]}}`;
 
-      const { text } = await callGemini(
+      const { text, estimatedCostUsd } = await callGemini(
         systemInstruction,
         [{ role: 'user', content: String(message) }],
         preferences.geminiApiKey,
@@ -708,6 +742,7 @@ Return STRICT valid JSON only (no ** asterisks):
           : undefined,
         webHits: [],
         memoryUpdate,
+        estimatedCostUsd,
       });
     }
 
@@ -723,6 +758,7 @@ Return STRICT valid JSON only (no ** asterisks):
       const body = await readBody(req);
       const { targetLanguage = 'en', payload = {}, preferences = {} } = body;
       const isZh = targetLanguage === 'zh';
+      assertServerWithinBudget(preferences);
 
       const systemInstruction = `You are a precise culinary translator.
 Translate ALL human-readable text values in the provided JSON object into ${
@@ -731,7 +767,7 @@ Translate ALL human-readable text values in the provided JSON object into ${
 Preserve the EXACT JSON structure, all keys, all IDs, numbers, emojis, URLs, and enum values.
 Return ONLY valid JSON matching the exact input shape.`;
 
-      const { text } = await callGemini(
+      const { text, estimatedCostUsd } = await callGemini(
         systemInstruction,
         [{ role: 'user', content: JSON.stringify(payload) }],
         preferences.geminiApiKey,
@@ -740,12 +776,13 @@ Return ONLY valid JSON matching the exact input shape.`;
       );
       const parsed = parseJsonObject(text);
       if (!parsed) return sendJson(res, 500, { error: 'Translation returned invalid JSON' });
-      return sendJson(res, 200, parsed);
+      return sendJson(res, 200, { ...parsed, _estimatedCostUsd: estimatedCostUsd });
     }
 
     return sendJson(res, 404, { error: 'Not found' });
   } catch (err) {
-    return sendJson(res, 500, {
+    const status = err && typeof err.status === 'number' ? err.status : 500;
+    return sendJson(res, status, {
       error: err instanceof Error ? err.message : 'Internal server error',
     });
   }

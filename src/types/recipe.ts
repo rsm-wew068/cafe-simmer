@@ -99,6 +99,8 @@ export interface UserPreferences {
   avoidIngredients: string[];
   geminiApiKey?: string;
   geminiModel?: string;
+  spendingLimitUsd?: number;
+  estimatedSpendUsd?: number;
   backendUrl?: string;
 }
 

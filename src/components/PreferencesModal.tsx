@@ -64,6 +64,10 @@ export function PreferencesModal({
   const [geminiModel, setGeminiModel] = useState(
     preferences.geminiModel || DEFAULT_GEMINI_MODEL
   );
+  const [spendingLimitText, setSpendingLimitText] = useState(
+    String(preferences.spendingLimitUsd ?? 1)
+  );
+  const [estimatedSpend, setEstimatedSpend] = useState(preferences.estimatedSpendUsd ?? 0);
   const [backendUrl, setBackendUrl] = useState(preferences.backendUrl || '');
   const [confirmResetAll, setConfirmResetAll] = useState(false);
 
@@ -73,6 +77,8 @@ export function PreferencesModal({
       setAvoidText(preferences.avoidIngredients.join(', '));
       setGeminiApiKey(preferences.geminiApiKey || '');
       setGeminiModel(preferences.geminiModel || DEFAULT_GEMINI_MODEL);
+      setSpendingLimitText(String(preferences.spendingLimitUsd ?? 1));
+      setEstimatedSpend(preferences.estimatedSpendUsd ?? 0);
       setBackendUrl(preferences.backendUrl || '');
       setConfirmResetAll(false);
     }
@@ -90,6 +96,9 @@ export function PreferencesModal({
       .split(/[,，]/)
       .map((s) => s.trim())
       .filter(Boolean);
+    const parsedLimit = Number.parseFloat(spendingLimitText);
+    const spendingLimitUsd =
+      !Number.isNaN(parsedLimit) && parsedLimit >= 0 ? parsedLimit : 1;
 
     onSave({
       ...preferences,
@@ -97,6 +106,8 @@ export function PreferencesModal({
       avoidIngredients,
       geminiApiKey: geminiApiKey.trim(),
       geminiModel: geminiModel.trim() || DEFAULT_GEMINI_MODEL,
+      spendingLimitUsd,
+      estimatedSpendUsd: estimatedSpend,
       backendUrl: backendUrl.trim(),
     });
     onClose();
@@ -268,6 +279,26 @@ export function PreferencesModal({
               onChangeText={setGeminiModel}
               autoCapitalize="none"
               autoCorrect={false}
+            />
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+              <Text style={[styles.hint, { marginBottom: 0 }]}>
+                {isZh
+                  ? `消费上限 (USD) · 已估算使用 $${estimatedSpend.toFixed(3)}`
+                  : `Billing limit (USD) · Est. used: $${estimatedSpend.toFixed(3)}`}
+              </Text>
+              <TouchableOpacity onPress={() => setEstimatedSpend(0)}>
+                <Text style={{ fontSize: 11, fontWeight: '700', color: COLORS.terracotta }}>
+                  {isZh ? '清零计数' : 'Reset'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+            <TextInput
+              style={styles.input}
+              placeholder="Billing limit in USD (default 1)"
+              placeholderTextColor={COLORS.inkMuted}
+              value={spendingLimitText}
+              onChangeText={setSpendingLimitText}
+              keyboardType="decimal-pad"
             />
             <TextInput
               style={[styles.input, { marginBottom: 0 }]}

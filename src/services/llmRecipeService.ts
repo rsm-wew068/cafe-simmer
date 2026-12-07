@@ -39,6 +39,12 @@ export interface LlmEditResponse {
   memoryUpdate?: string;
 }
 
+export interface GeminiUsageMetadata {
+  promptTokenCount?: number;
+  candidatesTokenCount?: number;
+  thoughtsTokenCount?: number;
+}
+
 interface GeminiGenerateResponse {
   candidates?: Array<{
     content?: {
@@ -49,7 +55,47 @@ interface GeminiGenerateResponse {
       webSearchQueries?: string[];
     };
   }>;
+  usageMetadata?: GeminiUsageMetadata;
   error?: { message?: string } | string;
+}
+
+export const DEFAULT_SPENDING_LIMIT_USD = 1;
+
+let spendListener: ((deltaUsd: number) => void) | null = null;
+
+export function setSpendListener(fn: ((deltaUsd: number) => void) | null) {
+  spendListener = fn;
+}
+
+export function estimateGeminiCostUsd(usage?: GeminiUsageMetadata): number {
+  if (!usage) return 0;
+  const inputTokens = Number(usage.promptTokenCount || 0);
+  const outputTokens =
+    Number(usage.candidatesTokenCount || 0) + Number(usage.thoughtsTokenCount || 0);
+  // Gemini 4 Hydrogen pricing: $1.50 / 1M input, $7.50 / 1M output+thinking
+  return (inputTokens / 1_000_000) * 1.5 + (outputTokens / 1_000_000) * 7.5;
+}
+
+function recordSpend(deltaUsd?: number) {
+  if (typeof deltaUsd === 'number' && deltaUsd > 0 && spendListener) {
+    spendListener(deltaUsd);
+  }
+}
+
+export function assertWithinSpendingLimit(prefs: UserPreferences) {
+  const limit =
+    typeof prefs.spendingLimitUsd === 'number' && !Number.isNaN(prefs.spendingLimitUsd)
+      ? prefs.spendingLimitUsd
+      : DEFAULT_SPENDING_LIMIT_USD;
+  const spent = Number(prefs.estimatedSpendUsd || 0);
+  if (limit > 0 && spent >= limit) {
+    const isZh = prefs.language === 'zh';
+    throw new Error(
+      isZh
+        ? `已达到设定的 $${limit.toFixed(2)} 消费上限（当前约 $${spent.toFixed(3)}）。可在「口味日记 → Gemini 设置」中调整或重置。`
+        : `Reached your $${limit.toFixed(2)} billing limit (estimated $${spent.toFixed(3)} used). Adjust or reset it in Taste Diary → Gemini settings.`
+    );
+  }
 }
 
 export function isLlmConfigured(prefs: UserPreferences): boolean {
@@ -239,6 +285,7 @@ async function callGeminiDirect(
         .join('')
         .trim();
       const { webHits, searchedQueries } = extractGroundingMetadata(data);
+      recordSpend(estimateGeminiCostUsd(data.usageMetadata));
       return { text, webHits, searchedQueries };
     } finally {
       clearTimeout(timer);
@@ -278,6 +325,7 @@ export async function chatWithLlmWebSearch(
         : 'Paste your Gemini API key (AIza...) above to start chatting!'
     );
   }
+  assertWithinSpendingLimit(prefs);
 
   // Primary route: Simmer Gemini 4 Hydrogen + Google Search Grounding proxy backend
   if (prefs.backendUrl?.trim()) {
@@ -304,7 +352,9 @@ export async function chatWithLlmWebSearch(
           }),
         });
         if (res.ok) {
-          return (await res.json()) as LlmChatResponse;
+          const data = (await res.json()) as LlmChatResponse & { estimatedCostUsd?: number };
+          recordSpend(data.estimatedCostUsd);
+          return data;
         }
         const errBody = (await res.json().catch(() => ({}))) as { error?: string };
         if (res.status >= 400 && res.status < 500) {
@@ -314,8 +364,11 @@ export async function chatWithLlmWebSearch(
         clearTimeout(timeout);
       }
     } catch (err) {
-      // If backend returned a 4xx auth error, surface it; if unreachable, fall back to direct Gemini
-      if (err instanceof Error && /401|403|api key|key|unauthorized/i.test(err.message)) {
+      // If backend returned a 4xx auth or budget error, surface it; if unreachable, fall back to direct Gemini
+      if (
+        err instanceof Error &&
+        /401|402|403|api key|key|unauthorized|billing limit|消费上限/i.test(err.message)
+      ) {
         throw err;
       }
     }
@@ -451,6 +504,7 @@ export async function editRecipeWithLlm(
   prefs: UserPreferences
 ): Promise<LlmEditResponse> {
   const isZh = prefs.language === 'zh';
+  assertWithinSpendingLimit(prefs);
 
   if (prefs.backendUrl?.trim()) {
     const base = prefs.backendUrl.trim().replace(/\/+$/, '');
@@ -463,7 +517,9 @@ export async function editRecipeWithLlm(
       const errBody = (await res.json().catch(() => ({}))) as { error?: string };
       throw new Error(errBody.error || `Backend error (${res.status})`);
     }
-    return (await res.json()) as LlmEditResponse;
+    const data = (await res.json()) as LlmEditResponse & { estimatedCostUsd?: number };
+    recordSpend(data.estimatedCostUsd);
+    return data;
   }
 
   const geminiApiKey = prefs.geminiApiKey?.trim();
@@ -535,6 +591,7 @@ export async function recommendRecipesWithLlm(
         : 'Add your Gemini API key in Ask or Taste settings to generate AI recommendations.'
     );
   }
+  assertWithinSpendingLimit(prefs);
 
   const compactLiked = likedRecipes.slice(0, 8).map((r) => ({
     title: r.title,
@@ -561,14 +618,22 @@ export async function recommendRecipesWithLlm(
           }),
         });
         if (res.ok) {
-          const data = (await res.json()) as LlmRecommendResponse;
+          const data = (await res.json()) as LlmRecommendResponse & { estimatedCostUsd?: number };
+          recordSpend(data.estimatedCostUsd);
           if (data.recipes?.length) return data;
+        }
+        if (res.status === 402) {
+          const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errBody.error || 'Billing limit reached.');
         }
       } finally {
         clearTimeout(timeout);
       }
-    } catch {
-      // Fall back to direct HF below if backend unreachable
+    } catch (err) {
+      if (err instanceof Error && /billing limit|消费上限/i.test(err.message)) {
+        throw err;
+      }
+      // Fall back to direct Gemini below if backend unreachable
     }
   }
 
@@ -612,7 +677,7 @@ Return ONLY valid JSON:
           : 'Think like a foodie friend, summarize my palate, and recommend 3 cohesive recipes in 100% English.',
       },
     ],
-    { useGoogleSearch: true, thinkingLevel: 'medium', temperature: 0.5 }
+    { useGoogleSearch: true, thinkingLevel: 'low', temperature: 0.5 }
   );
   const parsed = parseJsonObjectFromText(text);
   const list = Array.isArray(parsed?.recipes) ? (parsed.recipes as Array<Partial<Recipe>>) : [];
@@ -674,6 +739,11 @@ export async function translateAppContentWithLlm(
 ): Promise<TranslatableAppContent | null> {
   const geminiApiKey = prefs.geminiApiKey?.trim();
   if (!geminiApiKey) return null;
+  try {
+    assertWithinSpendingLimit(prefs);
+  } catch {
+    return null;
+  }
 
   // Compact payload (only translate human-facing text fields so responses stay fast & reliable)
   const compactRecipes = (list?: Recipe[]) =>
@@ -720,6 +790,7 @@ export async function translateAppContentWithLlm(
         });
         if (res.ok) {
           rawResult = (await res.json()) as Record<string, unknown>;
+          recordSpend(Number(rawResult._estimatedCostUsd || 0));
         }
       } finally {
         clearTimeout(timeout);
