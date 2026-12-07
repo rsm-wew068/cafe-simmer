@@ -432,6 +432,7 @@ export async function handleApiRequest(req, res) {
       const prefs = body.preferences || {};
       const learned = body.learnedTaste || {};
       const history = Array.isArray(body.history) ? body.history : [];
+      const likedRecipes = Array.isArray(body.likedRecipes) ? body.likedRecipes : [];
       const isZh = prefs.language === 'zh';
       if (!query) return sendJson(res, 400, { error: 'Missing query' });
 
@@ -442,26 +443,44 @@ export async function handleApiRequest(req, res) {
           : '';
 
       const lastRecipe = [...history].reverse().find((m) => m.recipe)?.recipe;
+      const likedRecipesSummary =
+        likedRecipes.length > 0
+          ? JSON.stringify(
+              likedRecipes.slice(0, 10).map((r) => ({
+                id: r.id,
+                title: r.title,
+                cuisine: r.cuisine,
+                servings: r.servings,
+                ingredients: (r.ingredients || []).map((i) => `${i.amount || ''} ${i.name || ''}`.trim()),
+              }))
+            )
+          : 'None yet';
+
       const langRule = isZh
         ? 'CRITICAL: Output 100% Simplified Chinese (简体中文) in replyText, title, subtitle, cuisine, ingredients, steps, suggestions — EXCEPT "imageSearchQuery" which MUST be a short 2-4 word English food photo search term (e.g. "pad thai", "tiramisu cake", "bubble milk tea").'
         : 'CRITICAL: Output 100% English in EVERY field (NEVER mix Chinese characters). Include a short 2-4 word English "imageSearchQuery" (e.g. "pad thai", "tiramisu cake", "bubble milk tea").';
 
       const systemInstruction = `You are Simmer, a personal cooking agent with persistent Taste Memory for a beginner cook.
 ${langRule}
-CONSISTENCY RULE: Remember every recipe you already shared in this conversation. If the user asks a follow-up or tweaks an earlier recipe, preserve all unchanged ingredients and steps verbatim instead of inventing a brand-new recipe. Only create a totally new variation when the user explicitly asks for "another version" or a "different style".
+FLEXIBLE RECIPE & LIKED FAVORITES RULE:
+- Below are the ONLY recipes the user has already ❤️ Liked (their trusted go-to favorites): ${likedRecipesSummary}
+- ONLY when the user asks for a dish that matches one of their ❤️ Liked recipes AND they are NOT asking for a tweak, change, or different style: set "matchedLikedRecipeId" to that exact liked recipe's "id" (and set "recipe": null) so the app shows their exact ❤️ Liked recipe without duplicating or altering it.
+- For ANY dish the user has NOT ❤️ Liked yet, DO NOT lock onto a previous suggestion. Be flexible and natural: if they ask for that food again, say they didn't like it, or want something else, offer a genuinely different style/recipe (e.g., Basque cheesecake vs. no-bake yogurt cheesecake vs. classic NY cheesecake).
+- If the user is asking to tweak/edit the current recipe in chat (e.g., less sugar, oat milk, half batch), keep unchanged parts of that recipe and apply their tweak cleanly.
 ${webContext}
 
 User's Agent Taste Memory:
 ${prefs.tasteNotes?.trim() ? prefs.tasteNotes : '(Empty)'}
 Recent user signals:
-${formatWeightedSignals(learned.events || [], [])}
+${formatWeightedSignals(learned.events || [], likedRecipes)}
 Avoid ingredients: ${(prefs.avoidIngredients || []).join(', ') || 'None'}.
-${lastRecipe ? `\nCurrent recipe in chat:\n${JSON.stringify({ title: lastRecipe.title, servings: lastRecipe.servings, ingredients: lastRecipe.ingredients, steps: lastRecipe.steps.map((s) => s.instruction) })}` : ''}
+${lastRecipe ? `\nMost recent recipe discussed in chat:\n${JSON.stringify({ title: lastRecipe.title, servings: lastRecipe.servings, ingredients: lastRecipe.ingredients, steps: lastRecipe.steps.map((s) => s.instruction) })}` : ''}
 
 Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText):
 {
   "replyText": "Helpful concise response",
-  "recipe": {
+  "matchedLikedRecipeId": null or "exact id from user's ❤️ Liked recipes list ONLY if returning that exact liked favorite",
+  "recipe": null or {
     "title": "Recipe Name",
     "imageSearchQuery": "2-4 word English dish photo query",
     "subtitle": "Short 1-line summary",
@@ -501,7 +520,7 @@ Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText)
         prefs.hfToken,
         prefs.hfModel,
         1500,
-        0.2
+        0.45
       );
       const parsed = parseJsonObject(text);
       if (!parsed) {
@@ -513,14 +532,22 @@ Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText)
         });
       }
 
+      const matchedLiked =
+        typeof parsed.matchedLikedRecipeId === 'string' && parsed.matchedLikedRecipeId.trim()
+          ? likedRecipes.find((r) => r && r.id === parsed.matchedLikedRecipeId.trim())
+          : undefined;
+
       const isEditingLast = Boolean(
-        parsed.recipe &&
+        !matchedLiked &&
+          parsed.recipe &&
           lastRecipe &&
           /(replace|swap|instead|honey|oat|milk|less|more|iced|double|half|remove|add|换|代替|少糖|冰|不要)/i.test(
             query
           )
       );
-      const recipes = parsed.recipe
+      const recipes = matchedLiked
+        ? [matchedLiked]
+        : parsed.recipe
         ? [
             await normalizeRecipeWithPhoto(
               parsed.recipe,
@@ -534,7 +561,7 @@ Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText)
       return sendJson(res, 200, {
         replyText: String(parsed.replyText || '').replace(/\*\*/g, '').trim(),
         recipes,
-        webHits,
+        webHits: matchedLiked ? [] : webHits,
         suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions.slice(0, 3) : [],
       });
     }

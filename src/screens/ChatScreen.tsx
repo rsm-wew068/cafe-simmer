@@ -329,12 +329,13 @@ export function ChatScreen({
     setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
 
     try {
+      const likedRecipes = knownRecipes.filter((r) => likedIds.includes(r.id));
       const response = await chatWithLlmWebSearch(
         text,
         priorHistory,
         preferences,
         learnedTaste,
-        knownRecipes
+        likedRecipes
       );
 
       if (response.recipes.length > 0) {

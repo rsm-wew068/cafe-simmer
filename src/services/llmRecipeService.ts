@@ -184,7 +184,7 @@ async function callHuggingFaceRouter(
       signal: controller.signal,
       body: JSON.stringify({
         model: hfModel.trim() || DEFAULT_HF_MODEL,
-        temperature: 0.2,
+        temperature: 0.45,
         max_tokens: 1400,
         messages: [
           { role: 'system', content: `${systemInstruction}${contextText}` },
@@ -207,93 +207,12 @@ async function callHuggingFaceRouter(
   }
 }
 
-function normalizeDishKey(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(
-      /\b(recipe|how to make|make me|give me|can you make|please|a|an|the|some|easy|simple|quick|for one|homemade|copycat)\b/gi,
-      ' '
-    )
-    .replace(/(食谱|菜谱|做法|怎么做|给我|来一份|一杯|一道|简单|新手|自制)/g, ' ')
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function isAskingForVariationOrEdit(query: string): boolean {
-  return /(another|different|new version|other version|variation|variant|instead|swap|replace|substitute|without|no |less |more |double|half|iced|hot|warm|vegan|low[- ]?cal|healthier|change|edit|tweak|add |remove |换|另一个|新版本|不同|重做|重新|代替|替换|不要|少糖|减糖|加|翻倍|减半|改)/i.test(
-    query
-  );
-}
-
-/**
- * Checks whether the user is asking for the exact same dish already present
- * in the current chat history or their Cookbook (unless they explicitly asked
- * for a different version or ingredient swap).
- */
-export function findMatchingKnownRecipe(
-  query: string,
-  history: ChatMessage[],
-  knownRecipes: Recipe[] = []
-): Recipe | undefined {
-  const qNorm = normalizeDishKey(query);
-  if (!qNorm || qNorm.length < 2) return undefined;
-  if (isAskingForVariationOrEdit(query)) return undefined;
-
-  // Prefer the most recent matching recipe from current chat first, then Cookbook/saved recipes
-  const chatRecipes: Recipe[] = [];
-  for (let i = history.length - 1; i >= 0; i--) {
-    const recs = history[i].recipes;
-    if (recs?.length) {
-      for (const r of recs) chatRecipes.push(r);
-    }
-  }
-  const pool = [...chatRecipes, ...knownRecipes];
-  const seen = new Set<string>();
-
-  const qTokens = qNorm.split(' ').filter((w) => w.length >= 2);
-  const isCjkQuery = /[\u4e00-\u9fff]/.test(qNorm);
-
-  for (const recipe of pool) {
-    if (!recipe || seen.has(recipe.id)) continue;
-    seen.add(recipe.id);
-
-    const tNorm = normalizeDishKey(recipe.title);
-    if (!tNorm) continue;
-
-    // 1. Exact normalized match
-    if (tNorm === qNorm) return recipe;
-
-    // 2. CJK substring overlap (e.g. "提拉米苏" matches "低卡丝滑提拉米苏" or vice versa)
-    if (isCjkQuery && (tNorm.includes(qNorm) || qNorm.includes(tNorm))) {
-      const shorter = Math.min(tNorm.length, qNorm.length);
-      const longer = Math.max(tNorm.length, qNorm.length);
-      if (shorter >= 2 && shorter / longer >= 0.45) return recipe;
-    }
-
-    // 3. English token overlap (at least 75% of query tokens appear in title AND title isn't wildly unrelated)
-    if (!isCjkQuery && qTokens.length > 0) {
-      const tTokens = tNorm.split(' ').filter((w) => w.length >= 2);
-      if (tTokens.length === 0) continue;
-      const matchedQ = qTokens.filter((w) => tTokens.includes(w)).length;
-      const matchedT = tTokens.filter((w) => qTokens.includes(w)).length;
-      const recallQ = matchedQ / qTokens.length;
-      const recallT = matchedT / tTokens.length;
-      if (recallQ >= 0.8 && recallT >= 0.6) {
-        return recipe;
-      }
-    }
-  }
-
-  return undefined;
-}
-
 export async function chatWithLlmWebSearch(
   userQuery: string,
   history: ChatMessage[],
   prefs: UserPreferences,
   learnedTaste: LearnedTasteProfile,
-  knownRecipes: Recipe[] = []
+  likedRecipes: Recipe[] = []
 ): Promise<LlmChatResponse> {
   const isZh = prefs.language === 'zh';
   const hfToken = prefs.hfToken?.trim();
@@ -306,31 +225,7 @@ export async function chatWithLlmWebSearch(
     );
   }
 
-  // Consistency check: if user asks for the exact same dish we already have in chat or Cookbook
-  // (and isn't asking for a new variation or edit), return that exact recipe consistently!
-  const matchedExisting = findMatchingKnownRecipe(userQuery, history, knownRecipes);
-  if (matchedExisting) {
-    return {
-      replyText: isZh
-        ? `这是我们之前为你整理好的「${matchedExisting.title}」配方，保持原配方不变。如果你想调整甜度、替换食材，或者想看一个不同风格的新版本，随时告诉我！`
-        : `Here is the exact "${matchedExisting.title}" recipe we already put together. Want to tweak anything (like oat milk or less sugar), or try a different version?`,
-      recipes: [matchedExisting],
-      webHits: [],
-      suggestions: isZh
-        ? [
-            `给我一个不同版本的${matchedExisting.title}`,
-            '甜度减半',
-            '把牛奶换成燕麦奶',
-          ]
-        : [
-            `Try a different version of ${matchedExisting.title}`,
-            'Make it less sweet',
-            'Swap milk for oat milk',
-          ],
-    };
-  }
-
-  // Primary route: Local Simmer DuckDuckGo + Hugging Face proxy backend
+  // Primary route: Simmer DuckDuckGo + Hugging Face proxy backend
   if (prefs.backendUrl?.trim()) {
     try {
       const base = prefs.backendUrl.trim().replace(/\/+$/, '');
@@ -345,6 +240,7 @@ export async function chatWithLlmWebSearch(
             query: userQuery,
             preferences: prefs,
             learnedTaste,
+            likedRecipes: likedRecipes.slice(0, 12),
             history: history.slice(-10).map((m) => ({
               role: m.role,
               text: m.text,
@@ -363,7 +259,7 @@ export async function chatWithLlmWebSearch(
         clearTimeout(timeout);
       }
     } catch (err) {
-      // If backend returned a 4xx auth error, surface it; if unreachable (e.g. off home Wi-Fi), fall back to direct HF
+      // If backend returned a 4xx auth error, surface it; if unreachable, fall back to direct HF
       if (err instanceof Error && /401|403|token|unauthorized/i.test(err.message)) {
         throw err;
       }
@@ -374,23 +270,40 @@ export async function chatWithLlmWebSearch(
     .reverse()
     .find((m) => m.role === 'assistant' && m.recipes && m.recipes.length > 0)?.recipes?.[0];
 
+  const likedRecipesSummary =
+    likedRecipes.length > 0
+      ? JSON.stringify(
+          likedRecipes.slice(0, 10).map((r) => ({
+            id: r.id,
+            title: r.title,
+            cuisine: r.cuisine,
+            servings: r.servings,
+            ingredients: r.ingredients.map((i) => `${i.amount} ${i.name}`.trim()),
+          }))
+        )
+      : 'None yet';
+
   const langRule = isZh
     ? 'CRITICAL: Output 100% Simplified Chinese (简体中文) in EVERY JSON string field (replyText, title, subtitle, cuisine, ingredients, steps, suggestions, memoryUpdate), even if the user wrote in English.'
     : 'CRITICAL: Output 100% English in EVERY JSON string field (replyText, title, subtitle, cuisine, ingredients, steps, suggestions, memoryUpdate), even if the user wrote in Chinese or liked Chinese recipes. NEVER mix Chinese characters into English output.';
 
   const systemInstruction = `You are Simmer, a personal cooking agent with persistent Taste Memory for a beginner cook.
 ${langRule}
-CONSISTENCY RULE: Remember every recipe you already shared in this conversation. When the user edits or asks a follow-up about a recipe you already shared, preserve all unchanged ingredients and steps verbatim instead of inventing a new recipe from scratch. Only generate a totally new variation if they explicitly ask for a different version.
+FLEXIBLE RECIPE & LIKED FAVORITES RULE:
+- Below are the ONLY recipes the user has already ❤️ Liked (their trusted go-to favorites): ${likedRecipesSummary}
+- ONLY when the user asks for a dish that matches one of their ❤️ Liked recipes AND they are NOT asking for a tweak, change, or different style: set "matchedLikedRecipeId" to that exact liked recipe's "id" (and set "recipe": null) so the app shows their exact ❤️ Liked favorite without duplicating or altering it.
+- For ANY dish the user has NOT ❤️ Liked yet, DO NOT lock onto a previous suggestion. Be flexible and natural: if they ask for that food again, say they didn't like it, or want something else, offer a genuinely different style/recipe.
+- If the user is asking to tweak/edit the current recipe in chat (e.g., less sugar, oat milk, half batch), keep unchanged parts of that recipe and apply their tweak cleanly.
 Your Taste Memory about this user:
 ${prefs.tasteNotes?.trim() ? prefs.tasteNotes : '(Empty — no memories saved yet)'}
 Recipes user made & Liked: ${learnedTaste.likedRecipeTitles.join(', ') || 'None yet'}.
 Avoid ingredients: ${prefs.avoidIngredients.join(', ') || 'None'}.
-${lastRecipe ? `Current recipe in chat: ${JSON.stringify(lastRecipe)}` : ''}
+${lastRecipe ? `Most recent recipe discussed in chat: ${JSON.stringify(lastRecipe)}` : ''}
 
 If the user reveals a NEW lasting taste preference, dietary habit, favorite swap, or kitchen constraint (e.g. "prefers oat milk", "likes drinks less sweet", "no oven", "loves spicy garlic noodles") that is NOT already in Taste Memory, return a concise 1-line "memoryUpdate" string (under 10 words). Otherwise set "memoryUpdate": null.
 
 Return ONLY valid JSON (no markdown fences, no ** asterisks in replyText):
-{"replyText":"...","memoryUpdate":null or "Short concise memory to save","recipe":null or {"title":"...","subtitle":"...","cuisine":"...","mealType":"Dinner|Drink|...","difficulty":"Beginner","prepMinutes":5,"cookMinutes":10,"servings":1,"emoji":"🍵","dietaryTags":[],"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"...","timerSeconds":60,"timerLabel":"...","beginnerTip":"..."}]},"suggestions":["..."]}`;
+{"replyText":"...","memoryUpdate":null or "Short concise memory to save","matchedLikedRecipeId":null or "exact id from user's ❤️ Liked recipes ONLY if returning that exact liked favorite","recipe":null or {"title":"...","subtitle":"...","cuisine":"...","mealType":"Dinner|Drink|...","difficulty":"Beginner","prepMinutes":5,"cookMinutes":10,"servings":1,"emoji":"🍵","dietaryTags":[],"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"...","timerSeconds":60,"timerLabel":"...","beginnerTip":"..."}]},"suggestions":["..."]}`;
 
   const messages: Array<{ role: 'user' | 'assistant'; content: string }> = [
     ...history.slice(-10).map((m) => {
@@ -423,9 +336,16 @@ Return ONLY valid JSON (no markdown fences, no ** asterisks in replyText):
     };
   }
 
+  const matchedLikedId =
+    typeof parsed.matchedLikedRecipeId === 'string' ? parsed.matchedLikedRecipeId.trim() : '';
+  const matchedLiked = matchedLikedId
+    ? likedRecipes.find((r) => r.id === matchedLikedId)
+    : undefined;
+
   const rawRecipe = parsed.recipe as Partial<Recipe> | null | undefined;
   const isEditingLast = Boolean(
-    rawRecipe &&
+    !matchedLiked &&
+      rawRecipe &&
       lastRecipe &&
       /(replace|swap|instead|honey|oat|milk|less|more|iced|double|half|remove|add|换|代替|少糖|冰|不要)/i.test(
         userQuery
@@ -437,7 +357,9 @@ Return ONLY valid JSON (no markdown fences, no ** asterisks in replyText):
       : undefined;
 
   const recipes: Recipe[] = [];
-  if (rawRecipe) {
+  if (matchedLiked) {
+    recipes.push(matchedLiked);
+  } else if (rawRecipe) {
     const normalized = normalizeLlmRecipe(
       rawRecipe,
       'ai-web',
@@ -456,7 +378,7 @@ Return ONLY valid JSON (no markdown fences, no ** asterisks in replyText):
   return {
     replyText: String(parsed.replyText || '').replace(/\*\*/g, '').trim(),
     recipes,
-    webHits,
+    webHits: matchedLiked ? [] : webHits,
     suggestions: Array.isArray(parsed.suggestions)
       ? parsed.suggestions.map((s) => String(s)).slice(0, 3)
       : [],

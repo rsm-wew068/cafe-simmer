@@ -27,7 +27,7 @@ const {
   getSortedLearnedTopics,
 } = await import(`${OUT_DIR}/services/tasteLearningEngine.js`);
 const { getRecommendedNewRecipes } = await import(`${OUT_DIR}/services/recommendationEngine.js`);
-const { isLlmConfigured, chatWithLlmWebSearch, findMatchingKnownRecipe } = await import(`${OUT_DIR}/services/llmRecipeService.js`);
+const { isLlmConfigured, chatWithLlmWebSearch } = await import(`${OUT_DIR}/services/llmRecipeService.js`);
 
 let passed = 0;
 function test(name, fn) {
@@ -130,46 +130,18 @@ await test('Structured Event Log records asks ("milk tea", "pad thai"), saves, e
   assert.equal(profile.events[2].summary, 'milk tea');
 });
 
-await test('Consistent recipe reuse: asking the same dish returns exact recipe unless variation/edit requested', () => {
-  const matchaRecipe = {
-    id: 'rec-matcha-1',
-    title: 'Strawberry Matcha Cloud Latte',
-    cuisine: 'Café',
-    mealType: 'Drink',
-    difficulty: 'Beginner',
-    prepMinutes: 5,
-    cookMinutes: 0,
-    servings: 1,
-    emoji: '🍵',
-    accentColor: '#E2ECE3',
-    dietaryTags: [],
-    ingredients: [{ name: 'Matcha powder', amount: '1 tsp', category: 'Pantry' }],
-    steps: [{ instruction: 'Whisk matcha with warm water.' }],
-    source: 'ai',
-  };
-  const zhTiramisu = {
-    ...matchaRecipe,
-    id: 'rec-tira-zh',
-    title: '低卡丝滑提拉米苏',
-  };
-  const history = [
-    { id: 'u1', role: 'user', text: 'Strawberry matcha cloud latte', timestamp: 1 },
-    { id: 'a1', role: 'assistant', text: 'Here you go!', timestamp: 2, recipes: [matchaRecipe] },
-  ];
+await test('Flexible LLM chat: no rule-based reuse lock; only liked recipes are sent as favorites', () => {
+  const llmSrc = fs.readFileSync(path.join(ROOT, 'src/services/llmRecipeService.ts'), 'utf8');
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server/index.mjs'), 'utf8');
+  const chatScreenSrc = fs.readFileSync(path.join(ROOT, 'src/screens/ChatScreen.tsx'), 'utf8');
 
-  // Same dish again -> exact reuse!
-  const hit1 = findMatchingKnownRecipe('strawberry matcha cloud latte recipe', history, [zhTiramisu]);
-  assert.equal(hit1?.id, 'rec-matcha-1');
-
-  // Same dish in Chinese from Cookbook -> exact reuse!
-  const hitZh = findMatchingKnownRecipe('提拉米苏', history, [zhTiramisu]);
-  assert.equal(hitZh?.id, 'rec-tira-zh');
-
-  // Explicitly asking for a different version or ingredient swap -> bypass reuse!
-  const missVar = findMatchingKnownRecipe('Try a different version of strawberry matcha cloud latte', history, []);
-  assert.equal(missVar, undefined);
-  const missSwap = findMatchingKnownRecipe('Swap milk for oat milk in strawberry matcha cloud latte', history, []);
-  assert.equal(missSwap, undefined);
+  assert.ok(!llmSrc.includes('findMatchingKnownRecipe'), 'Rule-based findMatchingKnownRecipe should be removed');
+  assert.ok(llmSrc.includes('matchedLikedRecipeId'), 'Client should support LLM-chosen liked favorite matching');
+  assert.ok(serverSrc.includes('matchedLikedRecipeId'), 'Server should support LLM-chosen liked favorite matching');
+  assert.ok(
+    chatScreenSrc.includes('knownRecipes.filter((r) => likedIds.includes(r.id))'),
+    'ChatScreen should pass ONLY liked recipes to chatWithLlmWebSearch'
+  );
 });
 
 await test('Cooking glossary timer extraction, tips, and ISO duration parsing', () => {
