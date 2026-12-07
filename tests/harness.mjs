@@ -108,6 +108,8 @@ await test('OpenAI LLM requires OpenAI API key, uses reasoning effort low, and e
   const llmSrc = fs.readFileSync(path.join(ROOT, 'src/services/llmRecipeService.ts'), 'utf8');
   assert.ok(serverSrc.includes("reasoningEffort: 'low'"), 'Server should use reasoningEffort low');
   assert.ok(llmSrc.includes("reasoningEffort: 'low'"), 'Client should use reasoningEffort low');
+  assert.ok(serverSrc.includes('Respond in valid JSON'), 'Server OpenAI input must include "json" for json_object format');
+  assert.ok(llmSrc.includes('Respond in valid JSON'), 'Client OpenAI input must include "json" for json_object format');
 });
 
 await test('Zero-like cold start has NO fake recommendation reason; liking a recipe trains recommendations', () => {

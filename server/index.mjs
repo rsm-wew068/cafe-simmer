@@ -200,7 +200,18 @@ function toOpenAiInput(messages) {
     const role = m.role === 'assistant' || m.role === 'model' ? 'assistant' : 'user';
     mapped.push({ role, content: text });
   }
-  return mapped.length > 0 ? mapped : [{ role: 'user', content: 'Hello' }];
+  if (mapped.length === 0) {
+    return [{ role: 'user', content: 'Hello (respond in JSON).' }];
+  }
+  const hasJsonWord = mapped.some((m) => /\bjson\b/i.test(m.content));
+  if (!hasJsonWord) {
+    const last = mapped[mapped.length - 1];
+    mapped[mapped.length - 1] = {
+      ...last,
+      content: `${last.content}\n\n(Respond in valid JSON.)`,
+    };
+  }
+  return mapped;
 }
 
 function extractOpenAiText(data) {

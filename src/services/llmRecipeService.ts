@@ -232,7 +232,17 @@ function toOpenAiInput(
       role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
       content: String(m.content).trim(),
     }));
-  return mapped.length > 0 ? mapped : [{ role: 'user', content: 'Hello' }];
+  if (mapped.length === 0) {
+    return [{ role: 'user', content: 'Hello (respond in JSON).' }];
+  }
+  if (!mapped.some((m) => /\bjson\b/i.test(m.content))) {
+    const last = mapped[mapped.length - 1];
+    mapped[mapped.length - 1] = {
+      ...last,
+      content: `${last.content}\n\n(Respond in valid JSON.)`,
+    };
+  }
+  return mapped;
 }
 
 function extractOpenAiText(data: OpenAiResponsesApiResult): string {
