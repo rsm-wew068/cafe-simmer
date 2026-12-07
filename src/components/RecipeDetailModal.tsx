@@ -191,8 +191,8 @@ export function RecipeDetailModal({
             err instanceof Error
               ? err.message
               : isZh
-              ? '请先在「问厨师」或「口味」中填入 Hugging Face Token，或点右上角「编辑」手动修改。'
-              : 'Add your Hugging Face token (hf_...) in Ask or Taste settings for AI chat editing, or tap Edit above.',
+              ? '请先在「问厨师」或「口味」中填入 Gemini API Key，或点右上角「编辑」手动修改。'
+              : 'Add your Gemini API key (AIza...) in Ask or Taste settings for AI chat editing, or tap Edit above.',
         },
       ]);
     } finally {

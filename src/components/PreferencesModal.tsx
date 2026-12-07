@@ -15,8 +15,8 @@ import {
   UserPreferences,
 } from '../types/recipe';
 import {
-  DEFAULT_HF_MODEL,
-  HF_MODEL_PRESETS,
+  DEFAULT_GEMINI_MODEL,
+  GEMINI_MODEL_PRESETS,
 } from '../services/llmRecipeService';
 import { getT } from '../i18n/translations';
 import { COLORS, FONTS, RADIUS, SPACING } from '../theme/theme';
@@ -60,8 +60,10 @@ export function PreferencesModal({
   const [avoidText, setAvoidText] = useState(
     preferences.avoidIngredients.join(', ')
   );
-  const [hfToken, setHfToken] = useState(preferences.hfToken || '');
-  const [hfModel, setHfModel] = useState(preferences.hfModel || DEFAULT_HF_MODEL);
+  const [geminiApiKey, setGeminiApiKey] = useState(preferences.geminiApiKey || '');
+  const [geminiModel, setGeminiModel] = useState(
+    preferences.geminiModel || DEFAULT_GEMINI_MODEL
+  );
   const [backendUrl, setBackendUrl] = useState(preferences.backendUrl || '');
   const [confirmResetAll, setConfirmResetAll] = useState(false);
 
@@ -69,8 +71,8 @@ export function PreferencesModal({
     if (visible) {
       setTasteNotes(preferences.tasteNotes || '');
       setAvoidText(preferences.avoidIngredients.join(', '));
-      setHfToken(preferences.hfToken || '');
-      setHfModel(preferences.hfModel || DEFAULT_HF_MODEL);
+      setGeminiApiKey(preferences.geminiApiKey || '');
+      setGeminiModel(preferences.geminiModel || DEFAULT_GEMINI_MODEL);
       setBackendUrl(preferences.backendUrl || '');
       setConfirmResetAll(false);
     }
@@ -93,8 +95,8 @@ export function PreferencesModal({
       ...preferences,
       tasteNotes: tasteNotes.trim(),
       avoidIngredients,
-      hfToken: hfToken.trim(),
-      hfModel: hfModel.trim() || DEFAULT_HF_MODEL,
+      geminiApiKey: geminiApiKey.trim(),
+      geminiModel: geminiModel.trim() || DEFAULT_GEMINI_MODEL,
       backendUrl: backendUrl.trim(),
     });
     onClose();
@@ -209,35 +211,33 @@ export function PreferencesModal({
             )}
           </View>
 
-          {/* Hugging Face Open-Source AI Settings */}
+          {/* Gemini AI Settings */}
           <View style={styles.aiCard}>
             <View style={styles.aiHeader}>
               <Ionicons name="sparkles-outline" size={16} color={COLORS.plum} />
               <Text style={styles.aiTitle}>
-                {isZh
-                  ? 'Hugging Face 开源模型设置'
-                  : 'Hugging Face Open-Source API'}
+                {isZh ? 'Gemini 模型设置' : 'Google Gemini API'}
               </Text>
             </View>
             <Text style={styles.hint}>
               {isZh
-                ? '使用你的 Hugging Face Token (hf_...) + DuckDuckGo 实时搜索。'
-                : 'Uses your Hugging Face token (hf_...) + DuckDuckGo live web search.'}
+                ? '使用你的 Gemini API Key (AIza...) + DuckDuckGo 实时搜索，默认模型 gemini-4-hydrogen。'
+                : 'Uses your Gemini API key (AIza...) + DuckDuckGo live web search (default: gemini-4-hydrogen).'}
             </Text>
 
             <TextInput
               style={styles.input}
-              placeholder="Hugging Face Token (hf_...)"
+              placeholder="Gemini API Key (AIza...)"
               placeholderTextColor={COLORS.inkMuted}
-              value={hfToken}
-              onChangeText={setHfToken}
+              value={geminiApiKey}
+              onChangeText={setGeminiApiKey}
               autoCapitalize="none"
               autoCorrect={false}
               secureTextEntry
             />
             <View style={styles.rowWrap}>
-              {HF_MODEL_PRESETS.map((preset) => {
-                const active = hfModel === preset.id;
+              {GEMINI_MODEL_PRESETS.map((preset) => {
+                const active = geminiModel === preset.id;
                 return (
                   <TouchableOpacity
                     key={preset.id}
@@ -245,7 +245,7 @@ export function PreferencesModal({
                       styles.chip,
                       active && { backgroundColor: COLORS.plum, borderColor: COLORS.plum },
                     ]}
-                    onPress={() => setHfModel(preset.id)}
+                    onPress={() => setGeminiModel(preset.id)}
                   >
                     <Text
                       style={[
@@ -262,10 +262,10 @@ export function PreferencesModal({
             </View>
             <TextInput
               style={styles.input}
-              placeholder="Custom HF Model ID"
+              placeholder="Custom Gemini Model ID (e.g. gemini-4-hydrogen)"
               placeholderTextColor={COLORS.inkMuted}
-              value={hfModel}
-              onChangeText={setHfModel}
+              value={geminiModel}
+              onChangeText={setGeminiModel}
               autoCapitalize="none"
               autoCorrect={false}
             />
@@ -281,15 +281,15 @@ export function PreferencesModal({
             />
           </View>
 
-          {/* Full Reset Everything (Wipes chats, AI memory, event log, likes, saves, recs & groceries; keeps HF token) */}
+          {/* Full Reset Everything (Wipes chats, AI memory, event log, likes, saves, recs & groceries; keeps Gemini key) */}
           <View style={styles.dangerCard}>
             <Text style={styles.dangerTitle}>
               {isZh ? '清空全部数据并重新开始' : 'Start Fresh (Reset Everything)'}
             </Text>
             <Text style={styles.hint}>
               {isZh
-                ? '清空所有历史对话、AI 口味记忆、推荐、收藏、喜欢和购物单（会保留你的 Hugging Face Token）。'
-                : 'Wipes all chat history, AI taste memory, event logs, recommendations, saves, likes & groceries (keeps your HF token).'}
+                ? '清空所有历史对话、AI 口味记忆、推荐、收藏、喜欢和购物单（会保留你的 Gemini API Key）。'
+                : 'Wipes all chat history, AI taste memory, event logs, recommendations, saves, likes & groceries (keeps your Gemini API key).'}
             </Text>
             <TouchableOpacity
               style={[

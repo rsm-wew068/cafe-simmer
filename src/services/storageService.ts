@@ -47,8 +47,8 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   favoriteCuisines: [],
   maxCookMinutes: 30,
   avoidIngredients: [],
-  hfToken: '',
-  hfModel: 'Qwen/Qwen2.5-72B-Instruct:fastest',
+  geminiApiKey: '',
+  geminiModel: 'gemini-4-hydrogen',
   backendUrl: DEFAULT_BACKEND_URL,
 };
 
@@ -108,6 +108,10 @@ export async function loadAppState(): Promise<PersistedAppState> {
       (!isLocalDevWeb && /^http:\/\/(localhost|127\.0\.0\.1|192\.168\.)/i.test(parsedPrefs.backendUrl))
     ) {
       parsedPrefs.backendUrl = DEFAULT_BACKEND_URL;
+    }
+
+    if (!parsedPrefs.geminiModel || !String(parsedPrefs.geminiModel).trim()) {
+      parsedPrefs.geminiModel = DEFAULT_PREFERENCES.geminiModel;
     }
 
     return {
@@ -177,14 +181,14 @@ export async function saveAiRecommendations(recipes: Recipe[]) {
 /**
  * Completely wipes all conversations, AI taste memory, event logs, likes,
  * saves, recommendations, custom recipes, cooked history, and groceries,
- * while keeping the user's Hugging Face token, model, backend URL, and language.
+ * while keeping the user's Gemini API key, model, backend URL, and language.
  */
 export async function clearAllAppData(currentPrefs: UserPreferences): Promise<UserPreferences> {
   const cleanPrefs: UserPreferences = {
     ...DEFAULT_PREFERENCES,
     language: currentPrefs.language,
-    hfToken: currentPrefs.hfToken,
-    hfModel: currentPrefs.hfModel,
+    geminiApiKey: currentPrefs.geminiApiKey,
+    geminiModel: currentPrefs.geminiModel,
     backendUrl: currentPrefs.backendUrl,
     tasteNotes: '',
     avoidIngredients: [],

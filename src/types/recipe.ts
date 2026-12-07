@@ -97,8 +97,8 @@ export interface UserPreferences {
   skillLevel: SkillLevel;
   maxCookMinutes: number;
   avoidIngredients: string[];
-  hfToken?: string;
-  hfModel?: string;
+  geminiApiKey?: string;
+  geminiModel?: string;
   backendUrl?: string;
 }
 

@@ -1,8 +1,8 @@
 import http from 'node:http';
 
 const PORT = Number(process.env.PORT || 3001);
-const HF_TOKEN = process.env.HF_TOKEN || '';
-const HF_MODEL = process.env.HF_MODEL || 'Qwen/Qwen2.5-72B-Instruct:fastest';
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
 
 function sendJson(res, status, data) {
   res.writeHead(status, {
@@ -284,47 +284,80 @@ async function searchLiveWeb(query) {
   return hits.slice(0, 5);
 }
 
-async function callHuggingFace(
+function toGeminiContents(messages) {
+  const mapped = [];
+  for (const m of messages || []) {
+    const text = String(m?.content || '').trim();
+    if (!text) continue;
+    const role = m.role === 'assistant' || m.role === 'model' ? 'model' : 'user';
+    if (mapped.length === 0 && role === 'model') continue;
+    const prev = mapped[mapped.length - 1];
+    if (prev && prev.role === role) {
+      prev.parts[0].text += `\n\n${text}`;
+    } else {
+      mapped.push({ role, parts: [{ text }] });
+    }
+  }
+  return mapped.length > 0 ? mapped : [{ role: 'user', parts: [{ text: 'Hello' }] }];
+}
+
+function extractGeminiText(data) {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts
+    .filter((p) => !p?.thought && typeof p?.text === 'string')
+    .map((p) => p.text)
+    .join('')
+    .trim();
+}
+
+async function callGemini(
   systemInstruction,
   messages,
-  overrideHfToken,
-  overrideHfModel,
-  maxTokens = 1500,
-  temperature = 0.2
+  overrideApiKey,
+  overrideModel,
+  maxTokens = 4096,
+  temperature = 0.45
 ) {
-  const token = overrideHfToken || HF_TOKEN;
-  if (!token) {
-    throw new Error('Missing Hugging Face token (HF_TOKEN). Paste your hf_... token in the app.');
+  const apiKey = String(overrideApiKey || GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    throw new Error(
+      'Missing Gemini API key (GEMINI_API_KEY). Paste your AIza... key in the app or set GEMINI_API_KEY on the server.'
+    );
   }
-  const model = overrideHfModel || HF_MODEL;
+  const model = String(overrideModel || GEMINI_MODEL || 'gemini-4-hydrogen').trim();
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 35000);
+  const timeout = setTimeout(() => controller.abort(), 45000);
   try {
-    const res = await fetch('https://router.huggingface.co/v1/chat/completions', {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent`;
+    const res = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
+        'x-goog-api-key': apiKey,
       },
       signal: controller.signal,
       body: JSON.stringify({
-        model,
-        temperature,
-        max_tokens: maxTokens,
-        messages: [
-          { role: 'system', content: systemInstruction },
-          ...messages,
-        ],
+        systemInstruction: { parts: [{ text: String(systemInstruction || '') }] },
+        contents: toGeminiContents(messages),
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature,
+          maxOutputTokens: Math.max(Number(maxTokens) || 2048, 2048),
+          thinkingConfig: { thinkingLevel: 'low' },
+        },
       }),
     });
 
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(
-        data?.error?.message || data?.error || `Hugging Face API error (${res.status})`
+        data?.error?.message || data?.error || `Gemini API error (${res.status})`
       );
     }
-    return data?.choices?.[0]?.message?.content || '';
+    return extractGeminiText(data);
   } finally {
     clearTimeout(timeout);
   }
@@ -419,8 +452,9 @@ export async function handleApiRequest(req, res) {
       return sendJson(res, 200, {
         ok: true,
         service: 'simmer-agentic-rag-backend',
-        activeProvider: 'huggingface',
-        model: HF_MODEL,
+        activeProvider: 'gemini',
+        model: GEMINI_MODEL,
+        hasServerKey: Boolean(GEMINI_API_KEY),
         timestamp: Date.now(),
       });
     }
@@ -518,12 +552,12 @@ Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText)
         { role: 'user', content: query },
       ];
 
-      const text = await callHuggingFace(
+      const text = await callGemini(
         systemInstruction,
         messages,
-        prefs.hfToken,
-        prefs.hfModel,
-        1500,
+        prefs.geminiApiKey,
+        prefs.geminiModel,
+        4096,
         0.45
       );
       const parsed = parseJsonObject(text);
@@ -595,12 +629,13 @@ Return ONLY valid JSON: {"memoryLines": ["bullet 1", "bullet 2", ...]}`;
         likedRecipes
       )}`;
 
-      const text = await callHuggingFace(
+      const text = await callGemini(
         systemInstruction,
         [{ role: 'user', content: userPrompt }],
-        preferences.hfToken,
-        preferences.hfModel,
-        400
+        preferences.geminiApiKey,
+        preferences.geminiModel,
+        2048,
+        0.2
       );
       const parsed = parseJsonObject(text);
       const lines = Array.isArray(parsed?.memoryLines)
@@ -644,12 +679,13 @@ Return STRICT valid JSON only:
 }
 Include exactly 3 items in "plannedDishes".`;
 
-      const planRaw = await callHuggingFace(
+      const planRaw = await callGemini(
         plannerPrompt,
         [{ role: 'user', content: 'Analyze my taste signals and plan 3 cohesive recipe discoveries.' }],
-        preferences.hfToken,
-        preferences.hfModel,
-        650
+        preferences.geminiApiKey,
+        preferences.geminiModel,
+        2048,
+        0.5
       );
       const plan = parseJsonObject(planRaw) || {};
       const plannedDishes = Array.isArray(plan.plannedDishes) ? plan.plannedDishes.slice(0, 3) : [];
@@ -709,12 +745,13 @@ Return STRICT valid JSON only:
   ]
 }`;
 
-      const genRaw = await callHuggingFace(
+      const genRaw = await callGemini(
         generatorPrompt,
         [{ role: 'user', content: 'Generate the 3 verified recipes now.' }],
-        preferences.hfToken,
-        preferences.hfModel,
-        1800
+        preferences.geminiApiKey,
+        preferences.geminiModel,
+        4096,
+        0.4
       );
       const genParsed = parseJsonObject(genRaw);
       const rawList = Array.isArray(genParsed?.recipes) ? genParsed.recipes.slice(0, 3) : [];
@@ -763,11 +800,13 @@ Answer any substitution ratio clearly (e.g. honey for sugar = 3/4 ratio) and upd
 Return STRICT valid JSON only (no ** asterisks):
 {"replyText":"...","shouldUpdate":true,"recipe":{"title":"...","servings":2,"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"..."}]}}`;
 
-      const text = await callHuggingFace(
+      const text = await callGemini(
         systemInstruction,
         [{ role: 'user', content: String(message) }],
-        preferences.hfToken,
-        preferences.hfModel
+        preferences.geminiApiKey,
+        preferences.geminiModel,
+        4096,
+        0.3
       );
       const parsed = parseJsonObject(text);
       const shouldUpdate = Boolean(parsed?.shouldUpdate && parsed?.recipe);
@@ -801,12 +840,13 @@ Translate ALL human-readable text values in the provided JSON object into ${
 Preserve the EXACT JSON structure, all keys, all IDs, numbers, emojis, URLs, and enum values.
 Return ONLY valid JSON matching the exact input shape.`;
 
-      const text = await callHuggingFace(
+      const text = await callGemini(
         systemInstruction,
         [{ role: 'user', content: JSON.stringify(payload) }],
-        preferences.hfToken,
-        preferences.hfModel,
-        1800
+        preferences.geminiApiKey,
+        preferences.geminiModel,
+        4096,
+        0.1
       );
       const parsed = parseJsonObject(text);
       if (!parsed) return sendJson(res, 500, { error: 'Translation returned invalid JSON' });
@@ -827,6 +867,6 @@ const isDirectRun =
 if (isDirectRun) {
   const server = http.createServer(handleApiRequest);
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Simmer Agentic RAG backend running on http://0.0.0.0:${PORT} (model: ${HF_MODEL})`);
+    console.log(`Simmer Agentic RAG backend running on http://0.0.0.0:${PORT} (model: ${GEMINI_MODEL})`);
   });
 }

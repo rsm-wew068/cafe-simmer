@@ -97,7 +97,7 @@ export const TRANSLATIONS = {
     avoidHint: 'Comma-separated (e.g. mushrooms, cilantro, peanuts)',
     backendSectionTitle: 'AI & Backend Settings',
     backendSectionHint:
-      'Uses your Hugging Face token + DuckDuckGo live web search.',
+      'Uses your Gemini API key (gemini-4-hydrogen) + DuckDuckGo live web search.',
 
     // Recipe Detail, Editor & Cook Mode
     startCookMode: 'Start Cook Mode',
@@ -210,7 +210,7 @@ export const TRANSLATIONS = {
     avoidLabel: '忌口 / 不想看到的食材',
     avoidHint: '用逗号分隔（如：香菜, 蘑菇, 花生）',
     backendSectionTitle: 'AI 与后端设置',
-    backendSectionHint: '使用你的 Hugging Face Token + DuckDuckGo 实时搜索。',
+    backendSectionHint: '使用你的 Gemini API Key (gemini-4-hydrogen) + DuckDuckGo 实时搜索。',
 
     // Recipe Detail, Editor & Cook Mode
     startCookMode: '开始烹饪模式',

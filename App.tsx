@@ -313,14 +313,14 @@ function MainApp() {
     showToast(next.language === 'zh' ? '口味偏好已保存！' : 'Taste profile saved!');
   };
 
-  const handleQuickSaveHfToken = (token: string) => {
-    const next: UserPreferences = { ...preferences, hfToken: token.trim() };
+  const handleQuickSaveGeminiKey = (apiKey: string) => {
+    const next: UserPreferences = { ...preferences, geminiApiKey: apiKey.trim() };
     setPreferences(next);
     savePreferences(next).catch(() => {});
     showToast(
       preferences.language === 'zh'
-        ? 'Hugging Face 开源模型已连接'
-        : 'Hugging Face connected'
+        ? 'Gemini 4 Hydrogen 已连接'
+        : 'Gemini 4 Hydrogen connected'
     );
   };
 
@@ -648,7 +648,7 @@ function MainApp() {
             likedIds={likedIds}
             onToggleLanguage={handleToggleLanguage}
             onOpenPreferences={() => setShowPrefs(true)}
-            onQuickSaveHfToken={handleQuickSaveHfToken}
+            onQuickSaveGeminiKey={handleQuickSaveGeminiKey}
             onRecordChatAsk={handleRecordChatAsk}
             onSelectRecipe={setSelectedRecipe}
             onToggleSave={handleToggleSave}

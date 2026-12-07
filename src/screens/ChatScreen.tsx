@@ -22,7 +22,7 @@ import {
 import { getT } from '../i18n/translations';
 import {
   chatWithLlmWebSearch,
-  DEFAULT_HF_MODEL,
+  DEFAULT_GEMINI_MODEL,
   isLlmConfigured,
 } from '../services/llmRecipeService';
 import { importRecipeFromUrl } from '../services/webRecipeService';
@@ -41,7 +41,7 @@ interface ChatScreenProps {
   likedIds: string[];
   onToggleLanguage: () => void;
   onOpenPreferences: () => void;
-  onQuickSaveHfToken: (token: string) => void;
+  onQuickSaveGeminiKey: (apiKey: string) => void;
   onRecordChatAsk: (query: string, generated?: Recipe) => void;
   onSelectRecipe: (recipe: Recipe) => void;
   onToggleSave: (recipe: Recipe) => void;
@@ -261,7 +261,7 @@ export function ChatScreen({
   likedIds,
   onToggleLanguage,
   onOpenPreferences,
-  onQuickSaveHfToken,
+  onQuickSaveGeminiKey,
   onRecordChatAsk,
   onSelectRecipe,
   onToggleSave,
@@ -290,12 +290,12 @@ export function ChatScreen({
   const handleConnect = () => {
     const trimmed = tokenDraft.trim();
     if (!trimmed) return;
-    onQuickSaveHfToken(trimmed);
+    onQuickSaveGeminiKey(trimmed);
     setTokenDraft('');
     setShowConnectDrawer(false);
   };
 
-  const modelShort = (preferences.hfModel || DEFAULT_HF_MODEL)
+  const modelShort = (preferences.geminiModel || DEFAULT_GEMINI_MODEL)
     .split('/')
     .pop()
     ?.split(':')[0];
@@ -365,8 +365,8 @@ export function ChatScreen({
             err instanceof Error
               ? err.message
               : isZh
-              ? 'Hugging Face 请求失败，请检查 Token 或网络后重试。'
-              : 'Hugging Face request failed. Check your hf_ token or network and try again.',
+              ? 'Gemini 请求失败，请检查 API Key 或网络后重试。'
+              : 'Gemini request failed. Check your API key or network and try again.',
           timestamp: Date.now(),
         },
       ]);
@@ -434,8 +434,8 @@ export function ChatScreen({
                   ? `AI 厨师就绪 · ${modelShort}`
                   : `Chef AI Ready · ${modelShort}`
                 : isZh
-                ? '连接 Hugging Face Token 开始'
-                : 'Connect Hugging Face Token to Start'}
+                ? '连接 Gemini API Key 开始'
+                : 'Connect Gemini API Key to Start'}
             </Text>
             <Ionicons
               name={
@@ -455,17 +455,17 @@ export function ChatScreen({
         {!connected && showConnectDrawer ? (
           <MenuCardFrame style={{ marginBottom: SPACING.md }}>
             <Text style={styles.setupTitle}>
-              {isZh ? '连接 Hugging Face Token' : 'Connect Hugging Face Token'}
+              {isZh ? '连接 Gemini API Key' : 'Connect Gemini API Key'}
             </Text>
             <Text style={styles.setupSub}>
               {isZh
-                ? '使用免费开源模型 + 实时网页搜索生成和修改任意食谱。'
-                : 'Unlocks live recipe generation, ingredient swaps & web-grounded recommendations.'}
+                ? '使用 Gemini 4 Hydrogen + 实时网页搜索生成和修改任意食谱。'
+                : 'Uses Gemini 4 Hydrogen + live web search to generate and customize any recipe.'}
             </Text>
             <View style={styles.keyRow}>
               <TextInput
                 style={styles.keyInput}
-                placeholder="hf_xxxxxxxxxxxxxxxx..."
+                placeholder="AIzaSyxxxxxxxxxxxxxxxx..."
                 placeholderTextColor={COLORS.inkMuted}
                 value={tokenDraft}
                 onChangeText={setTokenDraft}
@@ -485,12 +485,12 @@ export function ChatScreen({
               <TouchableOpacity
                 style={styles.getKeyBtn}
                 onPress={() =>
-                  WebBrowser.openBrowserAsync('https://huggingface.co/settings/tokens')
+                  WebBrowser.openBrowserAsync('https://aistudio.google.com/apikey')
                 }
               >
                 <Ionicons name="key-outline" size={12} color={COLORS.terracotta} />
                 <Text style={styles.getKeyText}>
-                  {isZh ? '获取免费 Token' : 'Get HF Token'}
+                  {isZh ? '获取 Gemini Key' : 'Get Gemini Key'}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={onOpenPreferences}>

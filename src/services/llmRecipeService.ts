@@ -14,13 +14,13 @@ import {
 } from '../data/cookingGlossary';
 import { resolveRealFoodImageUrl } from './foodImageService';
 
-const HF_ROUTER_URL = 'https://router.huggingface.co/v1/chat/completions';
-export const DEFAULT_HF_MODEL = 'Qwen/Qwen2.5-72B-Instruct:fastest';
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 
-export const HF_MODEL_PRESETS = [
-  { id: 'Qwen/Qwen2.5-72B-Instruct:fastest', label: 'Qwen 2.5 72B (EN + 中文)' },
-  { id: 'meta-llama/Llama-3.3-70B-Instruct:fastest', label: 'Llama 3.3 70B' },
-  { id: 'deepseek-ai/DeepSeek-V3:fastest', label: 'DeepSeek V3' },
+export const GEMINI_MODEL_PRESETS = [
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (EN + 中文)' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
 ];
 
 export interface LlmChatResponse {
@@ -39,15 +39,17 @@ export interface LlmEditResponse {
   memoryUpdate?: string;
 }
 
-interface OpenAiChatResponse {
-  choices?: Array<{
-    message?: { content?: string };
+interface GeminiGenerateResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{ text?: string; thought?: boolean }>;
+    };
   }>;
   error?: { message?: string } | string;
 }
 
 export function isLlmConfigured(prefs: UserPreferences): boolean {
-  return Boolean(prefs.hfToken?.trim());
+  return Boolean(prefs.geminiApiKey?.trim());
 }
 
 async function fetchWebContextForHf(
@@ -143,7 +145,7 @@ function normalizeLlmRecipe(
     ingredients,
     steps,
     source: baseRecipe ? baseRecipe.source : 'ai-web',
-    sourceName: raw.sourceName || topHit?.domain || baseRecipe?.sourceName || 'Hugging Face AI',
+    sourceName: raw.sourceName || topHit?.domain || baseRecipe?.sourceName || 'Gemini AI',
     sourceUrl: raw.sourceUrl || topHit?.url || baseRecipe?.sourceUrl,
     editedByUser: Boolean(baseRecipe),
     createdAt: baseRecipe?.createdAt || Date.now(),
@@ -161,9 +163,28 @@ function parseJsonObjectFromText(text: string): Record<string, unknown> | null {
   }
 }
 
-async function callHuggingFaceRouter(
-  hfToken: string,
-  hfModel: string,
+function toGeminiContents(
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>
+): Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> {
+  const mapped: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+  for (const m of messages) {
+    const text = String(m.content || '').trim();
+    if (!text) continue;
+    const role: 'user' | 'model' = m.role === 'assistant' ? 'model' : 'user';
+    if (mapped.length === 0 && role === 'model') continue;
+    const prev = mapped[mapped.length - 1];
+    if (prev && prev.role === role) {
+      prev.parts[0].text += `\n\n${text}`;
+    } else {
+      mapped.push({ role, parts: [{ text }] });
+    }
+  }
+  return mapped.length > 0 ? mapped : [{ role: 'user', parts: [{ text: 'Hello' }] }];
+}
+
+async function callGeminiDirect(
+  geminiApiKey: string,
+  geminiModel: string,
   systemInstruction: string,
   messages: Array<{ role: 'user' | 'assistant'; content: string }>,
   searchQuery?: string
@@ -172,36 +193,45 @@ async function callHuggingFaceRouter(
     ? await fetchWebContextForHf(searchQuery)
     : { contextText: '', webHits: [] };
 
+  const model = geminiModel.trim() || DEFAULT_GEMINI_MODEL;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
+  const timer = setTimeout(() => controller.abort(), 45000);
   try {
-    const res = await fetch(HF_ROUTER_URL, {
+    const url = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
+    const res = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${hfToken}`,
+        'x-goog-api-key': geminiApiKey,
       },
       signal: controller.signal,
       body: JSON.stringify({
-        model: hfModel.trim() || DEFAULT_HF_MODEL,
-        temperature: 0.45,
-        max_tokens: 1400,
-        messages: [
-          { role: 'system', content: `${systemInstruction}${contextText}` },
-          ...messages,
-        ],
+        systemInstruction: { parts: [{ text: `${systemInstruction}${contextText}` }] },
+        contents: toGeminiContents(messages),
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.45,
+          maxOutputTokens: 4096,
+          thinkingConfig: { thinkingLevel: 'low' },
+        },
       }),
     });
 
-    const data = (await res.json()) as OpenAiChatResponse;
+    const data = (await res.json().catch(() => ({}))) as GeminiGenerateResponse;
     if (!res.ok) {
       const errMsg =
         typeof data.error === 'string'
           ? data.error
-          : data.error?.message || `Hugging Face API error (${res.status})`;
+          : data.error?.message || `Gemini API error (${res.status})`;
       throw new Error(errMsg);
     }
-    return { text: data.choices?.[0]?.message?.content || '', webHits };
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    const text = parts
+      .filter((p) => !p.thought && typeof p.text === 'string')
+      .map((p) => p.text || '')
+      .join('')
+      .trim();
+    return { text, webHits };
   } finally {
     clearTimeout(timer);
   }
@@ -215,22 +245,22 @@ export async function chatWithLlmWebSearch(
   favoriteRecipes: Recipe[] = []
 ): Promise<LlmChatResponse> {
   const isZh = prefs.language === 'zh';
-  const hfToken = prefs.hfToken?.trim();
+  const geminiApiKey = prefs.geminiApiKey?.trim();
 
-  if (!hfToken) {
+  if (!geminiApiKey) {
     throw new Error(
       isZh
-        ? '请先在上方粘贴你的 Hugging Face Token (hf_...)。'
-        : 'Paste your Hugging Face token (hf_...) above to start chatting!'
+        ? '请先在上方粘贴你的 Gemini API Key (AIza...)。'
+        : 'Paste your Gemini API key (AIza...) above to start chatting!'
     );
   }
 
-  // Primary route: Simmer DuckDuckGo + Hugging Face proxy backend
+  // Primary route: Simmer DuckDuckGo + Gemini proxy backend
   if (prefs.backendUrl?.trim()) {
     try {
       const base = prefs.backendUrl.trim().replace(/\/+$/, '');
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 35000);
+      const timeout = setTimeout(() => controller.abort(), 45000);
       try {
         const res = await fetch(`${base}/api/chat`, {
           method: 'POST',
@@ -254,14 +284,14 @@ export async function chatWithLlmWebSearch(
         }
         const errBody = (await res.json().catch(() => ({}))) as { error?: string };
         if (res.status >= 400 && res.status < 500) {
-          throw new Error(errBody.error || `Hugging Face error (${res.status})`);
+          throw new Error(errBody.error || `Gemini API error (${res.status})`);
         }
       } finally {
         clearTimeout(timeout);
       }
     } catch (err) {
-      // If backend returned a 4xx auth error, surface it; if unreachable, fall back to direct HF
-      if (err instanceof Error && /401|403|token|unauthorized/i.test(err.message)) {
+      // If backend returned a 4xx auth error, surface it; if unreachable, fall back to direct Gemini
+      if (err instanceof Error && /401|403|api key|key|unauthorized/i.test(err.message)) {
         throw err;
       }
     }
@@ -320,9 +350,9 @@ Return ONLY valid JSON (no markdown fences, no ** asterisks in replyText):
     { role: 'user', content: userQuery },
   ];
 
-  const { text, webHits } = await callHuggingFaceRouter(
-    hfToken,
-    prefs.hfModel || DEFAULT_HF_MODEL,
+  const { text, webHits } = await callGeminiDirect(
+    geminiApiKey,
+    prefs.geminiModel || DEFAULT_GEMINI_MODEL,
     systemInstruction,
     messages,
     userQuery
@@ -412,12 +442,12 @@ export async function editRecipeWithLlm(
     return (await res.json()) as LlmEditResponse;
   }
 
-  const hfToken = prefs.hfToken?.trim();
-  if (!hfToken) {
+  const geminiApiKey = prefs.geminiApiKey?.trim();
+  if (!geminiApiKey) {
     throw new Error(
       isZh
-        ? '请先在「问厨师」或「口味」中填入 Hugging Face Token (hf_...)。'
-        : 'Add your Hugging Face token (hf_...) in Ask or Taste settings to edit via AI chat.'
+        ? '请先在「问厨师」或「口味」中填入 Gemini API Key (AIza...)。'
+        : 'Add your Gemini API key (AIza...) in Ask or Taste settings to edit via AI chat.'
     );
   }
 
@@ -437,9 +467,9 @@ If the user reveals a lasting taste preference or dietary swap (e.g. "prefers oa
 Return ONLY valid JSON (no ** asterisks):
 {"replyText":"...","memoryUpdate":null,"shouldUpdate":true,"recipe":{"title":"...","servings":2,"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"..."}]}}`;
 
-  const { text, webHits } = await callHuggingFaceRouter(
-    hfToken,
-    prefs.hfModel || DEFAULT_HF_MODEL,
+  const { text, webHits } = await callGeminiDirect(
+    geminiApiKey,
+    prefs.geminiModel || DEFAULT_GEMINI_MODEL,
     systemInstruction,
     [{ role: 'user', content: userMessage }]
   );
@@ -471,8 +501,8 @@ export async function consolidateTasteMemoryWithLlm(
   likedRecipes: Recipe[],
   prefs: UserPreferences
 ): Promise<string | null> {
-  const hfToken = prefs.hfToken?.trim();
-  if (!hfToken) return null;
+  const geminiApiKey = prefs.geminiApiKey?.trim();
+  if (!geminiApiKey) return null;
 
   const events = learnedTaste.events || [];
   if (events.length === 0 && likedRecipes.length === 0) return null;
@@ -526,9 +556,9 @@ Return ONLY valid JSON: {"memoryLines": ["...", "..."]}`;
   ].join('\n');
 
   try {
-    const { text } = await callHuggingFaceRouter(
-      hfToken,
-      prefs.hfModel || DEFAULT_HF_MODEL,
+    const { text } = await callGeminiDirect(
+      geminiApiKey,
+      prefs.geminiModel || DEFAULT_GEMINI_MODEL,
       systemInstruction,
       [
         {
@@ -556,12 +586,12 @@ export async function recommendRecipesWithLlm(
   likedRecipes: Recipe[] = []
 ): Promise<LlmRecommendResponse> {
   const isZh = prefs.language === 'zh';
-  const hfToken = prefs.hfToken?.trim();
-  if (!hfToken) {
+  const geminiApiKey = prefs.geminiApiKey?.trim();
+  if (!geminiApiKey) {
     throw new Error(
       isZh
-        ? '请先在「问厨师」或「口味」中填入你的 Hugging Face Token。'
-        : 'Add your Hugging Face token in Ask or Taste settings to generate AI recommendations.'
+        ? '请先在「问厨师」或「口味」中填入你的 Gemini API Key。'
+        : 'Add your Gemini API key in Ask or Taste settings to generate AI recommendations.'
     );
   }
 
@@ -630,9 +660,9 @@ Return ONLY valid JSON:
 {"tasteInsight":"1 warm human sentence about their palate","recipes":[{"title":"...","subtitle":"Natural human reason...","cuisine":"...","mealType":"Dinner|Drink|Lunch|Breakfast|Dessert|Snack","difficulty":"Beginner","prepMinutes":10,"cookMinutes":10,"servings":2,"emoji":"🍮","dietaryTags":[],"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"..."}]}]}`;
 
   const searchSeed = learnedTaste.likedRecipeTitles[0] || prefs.tasteNotes || 'easy recipe';
-  const { text, webHits } = await callHuggingFaceRouter(
-    hfToken,
-    prefs.hfModel || DEFAULT_HF_MODEL,
+  const { text, webHits } = await callGeminiDirect(
+    geminiApiKey,
+    prefs.geminiModel || DEFAULT_GEMINI_MODEL,
     systemInstruction,
     [
       {
@@ -694,15 +724,15 @@ export function needsTranslationForLanguage(
 
 /**
  * Translates existing chat history, recommendations, saved/liked recipes, and taste memory
- * seamlessly into the selected language via Hugging Face when the user toggles EN <-> 中文!
+ * seamlessly into the selected language via Gemini when the user toggles EN <-> 中文!
  */
 export async function translateAppContentWithLlm(
   content: TranslatableAppContent,
   targetLanguage: 'en' | 'zh',
   prefs: UserPreferences
 ): Promise<TranslatableAppContent | null> {
-  const hfToken = prefs.hfToken?.trim();
-  if (!hfToken) return null;
+  const geminiApiKey = prefs.geminiApiKey?.trim();
+  if (!geminiApiKey) return null;
 
   // Compact payload (only translate human-facing text fields so responses stay fast & reliable)
   const compactRecipes = (list?: Recipe[]) =>
@@ -766,9 +796,9 @@ Translate ALL human-readable text values in the provided JSON into ${
     }.
 Keep all IDs and JSON structure identical. Return ONLY valid JSON.`;
 
-    const { text } = await callHuggingFaceRouter(
-      hfToken,
-      prefs.hfModel || DEFAULT_HF_MODEL,
+    const { text } = await callGeminiDirect(
+      geminiApiKey,
+      prefs.geminiModel || DEFAULT_GEMINI_MODEL,
       systemInstruction,
       [{ role: 'user', content: JSON.stringify(payload) }]
     );

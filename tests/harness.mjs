@@ -71,7 +71,7 @@ await test('No deprecated SafeAreaView imports & no fake % Match badges', () => 
   }
 });
 
-await test('Pure Hugging Face Open-Source LLM requires HF token or Backend URL', async () => {
+await test('Gemini 4 Hydrogen LLM requires Gemini API key and defaults to gemini-4-hydrogen', async () => {
   const emptyPrefs = {
     language: 'en',
     skillLevel: 'Total Beginner',
@@ -79,16 +79,16 @@ await test('Pure Hugging Face Open-Source LLM requires HF token or Backend URL',
     favoriteCuisines: [],
     maxCookMinutes: 30,
     avoidIngredients: [],
-    hfToken: '',
-    hfModel: 'Qwen/Qwen2.5-72B-Instruct:fastest',
+    geminiApiKey: '',
+    geminiModel: 'gemini-4-hydrogen',
     backendUrl: '',
   };
   assert.equal(isLlmConfigured(emptyPrefs), false);
-  assert.equal(isLlmConfigured({ ...emptyPrefs, hfToken: 'hf_test' }), true);
+  assert.equal(isLlmConfigured({ ...emptyPrefs, geminiApiKey: 'AIza_test' }), true);
 
   await assert.rejects(
     () => chatWithLlmWebSearch('starbucks tiramisu velvet latte', [], emptyPrefs, DEFAULT_LEARNED_TASTE),
-    /Hugging Face token/i
+    /Gemini API key/i
   );
 });
 
