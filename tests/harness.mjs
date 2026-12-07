@@ -130,17 +130,17 @@ await test('Structured Event Log records asks ("milk tea", "pad thai"), saves, e
   assert.equal(profile.events[2].summary, 'milk tea');
 });
 
-await test('Flexible LLM chat: no rule-based reuse lock; only liked recipes are sent as favorites', () => {
+await test('Flexible LLM chat: no rule-based reuse lock; only liked or saved recipes are sent as favorites', () => {
   const llmSrc = fs.readFileSync(path.join(ROOT, 'src/services/llmRecipeService.ts'), 'utf8');
   const serverSrc = fs.readFileSync(path.join(ROOT, 'server/index.mjs'), 'utf8');
   const chatScreenSrc = fs.readFileSync(path.join(ROOT, 'src/screens/ChatScreen.tsx'), 'utf8');
 
   assert.ok(!llmSrc.includes('findMatchingKnownRecipe'), 'Rule-based findMatchingKnownRecipe should be removed');
-  assert.ok(llmSrc.includes('matchedLikedRecipeId'), 'Client should support LLM-chosen liked favorite matching');
-  assert.ok(serverSrc.includes('matchedLikedRecipeId'), 'Server should support LLM-chosen liked favorite matching');
+  assert.ok(llmSrc.includes('matchedFavoriteRecipeId'), 'Client should support LLM-chosen liked/saved favorite matching');
+  assert.ok(serverSrc.includes('matchedFavoriteRecipeId'), 'Server should support LLM-chosen liked/saved favorite matching');
   assert.ok(
-    chatScreenSrc.includes('knownRecipes.filter((r) => likedIds.includes(r.id))'),
-    'ChatScreen should pass ONLY liked recipes to chatWithLlmWebSearch'
+    chatScreenSrc.includes('likedIds.includes(r.id) || savedIds.includes(r.id)'),
+    'ChatScreen should pass ONLY liked or saved recipes to chatWithLlmWebSearch'
   );
 });
 

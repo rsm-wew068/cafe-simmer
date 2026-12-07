@@ -212,7 +212,7 @@ export async function chatWithLlmWebSearch(
   history: ChatMessage[],
   prefs: UserPreferences,
   learnedTaste: LearnedTasteProfile,
-  likedRecipes: Recipe[] = []
+  favoriteRecipes: Recipe[] = []
 ): Promise<LlmChatResponse> {
   const isZh = prefs.language === 'zh';
   const hfToken = prefs.hfToken?.trim();
@@ -240,7 +240,8 @@ export async function chatWithLlmWebSearch(
             query: userQuery,
             preferences: prefs,
             learnedTaste,
-            likedRecipes: likedRecipes.slice(0, 12),
+            favoriteRecipes: favoriteRecipes.slice(0, 12),
+            likedRecipes: favoriteRecipes.slice(0, 12),
             history: history.slice(-10).map((m) => ({
               role: m.role,
               text: m.text,
@@ -270,10 +271,10 @@ export async function chatWithLlmWebSearch(
     .reverse()
     .find((m) => m.role === 'assistant' && m.recipes && m.recipes.length > 0)?.recipes?.[0];
 
-  const likedRecipesSummary =
-    likedRecipes.length > 0
+  const favoriteRecipesSummary =
+    favoriteRecipes.length > 0
       ? JSON.stringify(
-          likedRecipes.slice(0, 10).map((r) => ({
+          favoriteRecipes.slice(0, 10).map((r) => ({
             id: r.id,
             title: r.title,
             cuisine: r.cuisine,
@@ -289,10 +290,10 @@ export async function chatWithLlmWebSearch(
 
   const systemInstruction = `You are Simmer, a personal cooking agent with persistent Taste Memory for a beginner cook.
 ${langRule}
-FLEXIBLE RECIPE & LIKED FAVORITES RULE:
-- Below are the ONLY recipes the user has already ❤️ Liked (their trusted go-to favorites): ${likedRecipesSummary}
-- ONLY when the user asks for a dish that matches one of their ❤️ Liked recipes AND they are NOT asking for a tweak, change, or different style: set "matchedLikedRecipeId" to that exact liked recipe's "id" (and set "recipe": null) so the app shows their exact ❤️ Liked favorite without duplicating or altering it.
-- For ANY dish the user has NOT ❤️ Liked yet, DO NOT lock onto a previous suggestion. Be flexible and natural: if they ask for that food again, say they didn't like it, or want something else, offer a genuinely different style/recipe.
+FLEXIBLE RECIPE & LIKED/SAVED FAVORITES RULE:
+- Below are the ONLY recipes the user has already Liked or Saved to their Cookbook (their kept recipes): ${favoriteRecipesSummary}
+- ONLY when the user asks for a dish that matches one of their Liked or Saved recipes AND they are NOT asking for a tweak, change, or different style: set "matchedFavoriteRecipeId" to that exact recipe's "id" (and set "recipe": null) so the app shows their exact kept recipe without duplicating or altering it.
+- For ANY dish the user has NOT Liked or Saved yet, DO NOT lock onto a previous suggestion. Be flexible and natural: if they ask for that food again, say they didn't like it, or want something else, offer a genuinely different style/recipe.
 - If the user is asking to tweak/edit the current recipe in chat (e.g., less sugar, oat milk, half batch), keep unchanged parts of that recipe and apply their tweak cleanly.
 Your Taste Memory about this user:
 ${prefs.tasteNotes?.trim() ? prefs.tasteNotes : '(Empty — no memories saved yet)'}
@@ -303,7 +304,7 @@ ${lastRecipe ? `Most recent recipe discussed in chat: ${JSON.stringify(lastRecip
 If the user reveals a NEW lasting taste preference, dietary habit, favorite swap, or kitchen constraint (e.g. "prefers oat milk", "likes drinks less sweet", "no oven", "loves spicy garlic noodles") that is NOT already in Taste Memory, return a concise 1-line "memoryUpdate" string (under 10 words). Otherwise set "memoryUpdate": null.
 
 Return ONLY valid JSON (no markdown fences, no ** asterisks in replyText):
-{"replyText":"...","memoryUpdate":null or "Short concise memory to save","matchedLikedRecipeId":null or "exact id from user's ❤️ Liked recipes ONLY if returning that exact liked favorite","recipe":null or {"title":"...","subtitle":"...","cuisine":"...","mealType":"Dinner|Drink|...","difficulty":"Beginner","prepMinutes":5,"cookMinutes":10,"servings":1,"emoji":"🍵","dietaryTags":[],"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"...","timerSeconds":60,"timerLabel":"...","beginnerTip":"..."}]},"suggestions":["..."]}`;
+{"replyText":"...","memoryUpdate":null or "Short concise memory to save","matchedFavoriteRecipeId":null or "exact id from user's Liked/Saved recipes ONLY if returning that exact kept recipe","recipe":null or {"title":"...","subtitle":"...","cuisine":"...","mealType":"Dinner|Drink|...","difficulty":"Beginner","prepMinutes":5,"cookMinutes":10,"servings":1,"emoji":"🍵","dietaryTags":[],"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"...","timerSeconds":60,"timerLabel":"...","beginnerTip":"..."}]},"suggestions":["..."]}`;
 
   const messages: Array<{ role: 'user' | 'assistant'; content: string }> = [
     ...history.slice(-10).map((m) => {
@@ -336,15 +337,19 @@ Return ONLY valid JSON (no markdown fences, no ** asterisks in replyText):
     };
   }
 
-  const matchedLikedId =
-    typeof parsed.matchedLikedRecipeId === 'string' ? parsed.matchedLikedRecipeId.trim() : '';
-  const matchedLiked = matchedLikedId
-    ? likedRecipes.find((r) => r.id === matchedLikedId)
+  const matchedFavIdRaw =
+    typeof parsed.matchedFavoriteRecipeId === 'string'
+      ? parsed.matchedFavoriteRecipeId
+      : typeof parsed.matchedLikedRecipeId === 'string'
+      ? parsed.matchedLikedRecipeId
+      : '';
+  const matchedFavorite = matchedFavIdRaw.trim()
+    ? favoriteRecipes.find((r) => r.id === matchedFavIdRaw.trim())
     : undefined;
 
   const rawRecipe = parsed.recipe as Partial<Recipe> | null | undefined;
   const isEditingLast = Boolean(
-    !matchedLiked &&
+    !matchedFavorite &&
       rawRecipe &&
       lastRecipe &&
       /(replace|swap|instead|honey|oat|milk|less|more|iced|double|half|remove|add|换|代替|少糖|冰|不要)/i.test(
@@ -357,8 +362,8 @@ Return ONLY valid JSON (no markdown fences, no ** asterisks in replyText):
       : undefined;
 
   const recipes: Recipe[] = [];
-  if (matchedLiked) {
-    recipes.push(matchedLiked);
+  if (matchedFavorite) {
+    recipes.push(matchedFavorite);
   } else if (rawRecipe) {
     const normalized = normalizeLlmRecipe(
       rawRecipe,
@@ -378,7 +383,7 @@ Return ONLY valid JSON (no markdown fences, no ** asterisks in replyText):
   return {
     replyText: String(parsed.replyText || '').replace(/\*\*/g, '').trim(),
     recipes,
-    webHits: matchedLiked ? [] : webHits,
+    webHits: matchedFavorite ? [] : webHits,
     suggestions: Array.isArray(parsed.suggestions)
       ? parsed.suggestions.map((s) => String(s)).slice(0, 3)
       : [],
