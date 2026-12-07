@@ -221,8 +221,8 @@ export function PreferencesModal({
             </View>
             <Text style={styles.hint}>
               {isZh
-                ? '使用你的 Gemini API Key (AIza...) + DuckDuckGo 实时搜索，默认模型 gemini-4-hydrogen。'
-                : 'Uses your Gemini API key (AIza...) + DuckDuckGo live web search (default: gemini-4-hydrogen).'}
+                ? '使用你的 Gemini API Key (AIza...) + 原生 Google 搜索接地，默认模型 gemini-4-hydrogen。'
+                : 'Uses your Gemini API key (AIza...) + native Google Search grounding (default: gemini-4-hydrogen).'}
             </Text>
 
             <TextInput
@@ -271,7 +271,7 @@ export function PreferencesModal({
             />
             <TextInput
               style={[styles.input, { marginBottom: 0 }]}
-              placeholder="DuckDuckGo Proxy URL (default http://localhost:3001)"
+              placeholder="Backend Proxy URL (default https://cafe-simmer.vercel.app)"
               placeholderTextColor={COLORS.inkMuted}
               value={backendUrl}
               onChangeText={setBackendUrl}

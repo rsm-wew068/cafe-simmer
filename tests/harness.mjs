@@ -130,12 +130,16 @@ await test('Structured Event Log records asks ("milk tea", "pad thai"), saves, e
   assert.equal(profile.events[2].summary, 'milk tea');
 });
 
-await test('Flexible LLM chat: no rule-based reuse lock; only liked or saved recipes are sent as favorites', () => {
+await test('Single-call Gemini 4 Hydrogen: native Google Search grounding, no DuckDuckGo scraping, liked/saved favorites only', () => {
   const llmSrc = fs.readFileSync(path.join(ROOT, 'src/services/llmRecipeService.ts'), 'utf8');
   const serverSrc = fs.readFileSync(path.join(ROOT, 'server/index.mjs'), 'utf8');
   const chatScreenSrc = fs.readFileSync(path.join(ROOT, 'src/screens/ChatScreen.tsx'), 'utf8');
 
   assert.ok(!llmSrc.includes('findMatchingKnownRecipe'), 'Rule-based findMatchingKnownRecipe should be removed');
+  assert.ok(!serverSrc.includes('html.duckduckgo.com'), 'Legacy DuckDuckGo HTML scraping should be removed');
+  assert.ok(!serverSrc.includes('/api/consolidate-memory'), 'Background memory consolidation endpoint should be removed');
+  assert.ok(serverSrc.includes('google_search'), 'Server should use native Gemini Google Search grounding');
+  assert.ok(llmSrc.includes('google_search'), 'Client fallback should use native Gemini Google Search grounding');
   assert.ok(llmSrc.includes('matchedFavoriteRecipeId'), 'Client should support LLM-chosen liked/saved favorite matching');
   assert.ok(serverSrc.includes('matchedFavoriteRecipeId'), 'Server should support LLM-chosen liked/saved favorite matching');
   assert.ok(

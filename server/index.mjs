@@ -192,98 +192,6 @@ async function resolveRealFoodImageUrl(query) {
   return undefined;
 }
 
-/**
- * Live web search combining DuckDuckGo HTML + Wikipedia for real culinary RAG context.
- */
-async function searchLiveWeb(query) {
-  const q = String(query || '').trim();
-  if (!q) return [];
-  const hits = [];
-  const seen = new Set();
-
-  const addHit = (hit) => {
-    if (!hit.url || seen.has(hit.url)) return;
-    seen.add(hit.url);
-    hits.push(hit);
-  };
-
-  await Promise.all([
-    (async () => {
-      try {
-        const res = await fetchWithTimeout(
-          `https://html.duckduckgo.com/html/?q=${encodeURIComponent(`${q} recipe`)}`,
-          {
-            headers: {
-              'User-Agent':
-                'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-            },
-          },
-          5000
-        );
-        if (!res.ok) return;
-        const html = await res.text();
-        const anchors = [
-          ...html.matchAll(
-            /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi
-          ),
-        ];
-        const snippets = [
-          ...html.matchAll(/<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi),
-        ];
-        for (let i = 0; i < Math.min(anchors.length, 4); i++) {
-          let href = anchors[i][1];
-          const uddg = href.match(/uddg=([^&]+)/);
-          if (uddg) {
-            try {
-              href = decodeURIComponent(uddg[1]);
-            } catch {
-              // ignore
-            }
-          }
-          if (!href.startsWith('http')) continue;
-          const title = anchors[i][2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-          const snippet = (snippets[i]?.[1] || '')
-            .replace(/<[^>]+>/g, '')
-            .replace(/\s+/g, ' ')
-            .trim();
-          let domain = 'web';
-          try {
-            domain = new URL(href).hostname.replace(/^www\./, '');
-          } catch {
-            // ignore
-          }
-          addHit({ title, url: href, snippet, domain });
-        }
-      } catch {
-        // ignore
-      }
-    })(),
-    (async () => {
-      try {
-        const res = await fetchWithTimeout(
-          `https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=2&srsearch=${encodeURIComponent(q)}`,
-          {},
-          4000
-        );
-        if (!res.ok) return;
-        const data = await res.json();
-        for (const item of data?.query?.search || []) {
-          addHit({
-            title: item.title,
-            url: `https://en.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/\s+/g, '_'))}`,
-            snippet: String(item.snippet || '').replace(/<[^>]+>/g, '').trim(),
-            domain: 'wikipedia.org',
-          });
-        }
-      } catch {
-        // ignore
-      }
-    })(),
-  ]);
-
-  return hits.slice(0, 5);
-}
-
 function toGeminiContents(messages) {
   const mapped = [];
   for (const m of messages || []) {
@@ -311,13 +219,42 @@ function extractGeminiText(data) {
     .trim();
 }
 
+function extractGroundingMetadata(data) {
+  const meta = data?.candidates?.[0]?.groundingMetadata;
+  const chunks = Array.isArray(meta?.groundingChunks) ? meta.groundingChunks : [];
+  const webHits = [];
+  const seen = new Set();
+  for (const ch of chunks) {
+    const uri = ch?.web?.uri;
+    const title = ch?.web?.title;
+    if (!uri || seen.has(uri)) continue;
+    seen.add(uri);
+    let domain = 'web';
+    try {
+      domain = new URL(uri).hostname.replace(/^www\./, '');
+    } catch {
+      // ignore
+    }
+    webHits.push({
+      title: String(title || domain).trim(),
+      url: uri,
+      snippet: '',
+      domain,
+    });
+    if (webHits.length >= 5) break;
+  }
+  const searchedQueries = Array.isArray(meta?.webSearchQueries)
+    ? meta.webSearchQueries.map((q) => String(q)).filter(Boolean)
+    : [];
+  return { webHits, searchedQueries };
+}
+
 async function callGemini(
   systemInstruction,
   messages,
   overrideApiKey,
   overrideModel,
-  maxTokens = 4096,
-  temperature = 0.45
+  options = {}
 ) {
   const apiKey = String(overrideApiKey || GEMINI_API_KEY || '').trim();
   if (!apiKey) {
@@ -326,40 +263,70 @@ async function callGemini(
     );
   }
   const model = String(overrideModel || GEMINI_MODEL || 'gemini-4-hydrogen').trim();
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 45000);
-  try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      model
-    )}:generateContent`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
+  const maxTokens = Math.max(Number(options.maxTokens) || 4096, 2048);
+  const temperature = options.temperature ?? 0.45;
+  const thinkingLevel = options.thinkingLevel || 'low';
+  const useGoogleSearch = Boolean(options.useGoogleSearch);
+
+  const runRequest = async (withSearch) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 45000);
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:generateContent`;
+      const payload = {
         systemInstruction: { parts: [{ text: String(systemInstruction || '') }] },
         contents: toGeminiContents(messages),
         generationConfig: {
           responseMimeType: 'application/json',
           temperature,
-          maxOutputTokens: Math.max(Number(maxTokens) || 2048, 2048),
-          thinkingConfig: { thinkingLevel: 'low' },
+          maxOutputTokens: maxTokens,
+          thinkingConfig: { thinkingLevel },
         },
-      }),
-    });
+      };
+      if (withSearch) {
+        payload.tools = [{ google_search: {} }];
+      }
 
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(
-        data?.error?.message || data?.error || `Gemini API error (${res.status})`
-      );
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        signal: controller.signal,
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data?.error?.message || data?.error || `Gemini API error (${res.status})`;
+        const err = new Error(String(msg));
+        err.status = res.status;
+        throw err;
+      }
+      const text = extractGeminiText(data);
+      const { webHits, searchedQueries } = extractGroundingMetadata(data);
+      return { text, webHits, searchedQueries };
+    } finally {
+      clearTimeout(timeout);
     }
-    return extractGeminiText(data);
-  } finally {
-    clearTimeout(timeout);
+  };
+
+  try {
+    return await runRequest(useGoogleSearch);
+  } catch (err) {
+    // Graceful fallback if a custom model doesn't support google_search + JSON mode together
+    if (
+      useGoogleSearch &&
+      err &&
+      err.status === 400 &&
+      /tool|search|json|mime|unsupported|grounding/i.test(String(err.message || ''))
+    ) {
+      return await runRequest(false);
+    }
+    throw err;
   }
 }
 
@@ -459,7 +426,7 @@ export async function handleApiRequest(req, res) {
       });
     }
 
-    // 1. Live Recipe Chat + Real Photo + Web RAG
+    // 1. Live Recipe Chat (Single-Call Gemini 4 Hydrogen + Native Google Search Grounding)
     if (req.method === 'POST' && parsedUrl.pathname === '/api/chat') {
       const body = await readBody(req);
       const query = String(body.query || '').trim();
@@ -473,12 +440,6 @@ export async function handleApiRequest(req, res) {
         : [];
       const isZh = prefs.language === 'zh';
       if (!query) return sendJson(res, 400, { error: 'Missing query' });
-
-      const webHits = await searchLiveWeb(query);
-      const webContext =
-        webHits.length > 0
-          ? `\nLive web search results:\n${webHits.map((h) => `- ${h.title} (${h.domain}): ${h.snippet}`).join('\n')}`
-          : '';
 
       const lastRecipe = [...history].reverse().find((m) => m.recipe)?.recipe;
       const favoriteRecipesSummary =
@@ -495,28 +456,31 @@ export async function handleApiRequest(req, res) {
           : 'None yet';
 
       const langRule = isZh
-        ? 'CRITICAL: Output 100% Simplified Chinese (简体中文) in replyText, title, subtitle, cuisine, ingredients, steps, suggestions — EXCEPT "imageSearchQuery" which MUST be a short 2-4 word English food photo search term (e.g. "pad thai", "tiramisu cake", "bubble milk tea").'
+        ? 'CRITICAL: Output 100% Simplified Chinese (简体中文) in replyText, title, subtitle, cuisine, ingredients, steps, suggestions, memoryUpdate — EXCEPT "imageSearchQuery" which MUST be a short 2-4 word English food photo search term (e.g. "pad thai", "tiramisu cake", "bubble milk tea").'
         : 'CRITICAL: Output 100% English in EVERY field (NEVER mix Chinese characters). Include a short 2-4 word English "imageSearchQuery" (e.g. "pad thai", "tiramisu cake", "bubble milk tea").';
 
-      const systemInstruction = `You are Simmer, a personal cooking agent with persistent Taste Memory for a beginner cook.
+      const systemInstruction = `You are Meow Café's personal cooking agent with persistent Taste Memory for a beginner cook.
 ${langRule}
+Use Google Search grounding whenever helpful to verify authentic proportions, baking temperatures, or trending café drinks.
 FLEXIBLE RECIPE & LIKED/SAVED FAVORITES RULE:
 - Below are the ONLY recipes the user has already Liked or Saved to their Cookbook (their kept recipes): ${favoriteRecipesSummary}
 - ONLY when the user asks for a dish that matches one of their Liked or Saved recipes AND they are NOT asking for a tweak, change, or different style: set "matchedFavoriteRecipeId" to that exact recipe's "id" (and set "recipe": null) so the app shows their exact kept recipe without duplicating or altering it.
 - For ANY dish the user has NOT Liked or Saved yet, DO NOT lock onto a previous suggestion. Be flexible and natural: if they ask for that food again, say they didn't like it, or want something else, offer a genuinely different style/recipe (e.g., Basque cheesecake vs. no-bake yogurt cheesecake vs. classic NY cheesecake).
 - If the user is asking to tweak/edit the current recipe in chat (e.g., less sugar, oat milk, half batch), keep unchanged parts of that recipe and apply their tweak cleanly.
-${webContext}
 
-User's Agent Taste Memory:
+User's Taste Memory:
 ${prefs.tasteNotes?.trim() ? prefs.tasteNotes : '(Empty)'}
 Recent user signals:
 ${formatWeightedSignals(learned.events || [], favoriteRecipes)}
 Avoid ingredients: ${(prefs.avoidIngredients || []).join(', ') || 'None'}.
 ${lastRecipe ? `\nMost recent recipe discussed in chat:\n${JSON.stringify({ title: lastRecipe.title, servings: lastRecipe.servings, ingredients: lastRecipe.ingredients, steps: lastRecipe.steps.map((s) => s.instruction) })}` : ''}
 
+If the user reveals a NEW lasting taste preference, dietary habit, favorite swap, or kitchen constraint (e.g. "prefers oat milk", "likes drinks less sweet", "no oven") NOT already in Taste Memory, return a concise 1-line "memoryUpdate" string (under 10 words); otherwise null.
+
 Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText):
 {
   "replyText": "Helpful concise response",
+  "memoryUpdate": null or "Short concise lasting preference to save",
   "matchedFavoriteRecipeId": null or "exact id from user's Liked/Saved recipes list ONLY if returning that exact kept recipe",
   "recipe": null or {
     "title": "Recipe Name",
@@ -552,13 +516,12 @@ Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText)
         { role: 'user', content: query },
       ];
 
-      const text = await callGemini(
+      const { text, webHits } = await callGemini(
         systemInstruction,
         messages,
         prefs.geminiApiKey,
         prefs.geminiModel,
-        4096,
-        0.45
+        { maxTokens: 4096, temperature: 0.45, thinkingLevel: 'low', useGoogleSearch: true }
       );
       const parsed = parseJsonObject(text);
       if (!parsed) {
@@ -600,54 +563,21 @@ Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText)
             ),
           ]
         : [];
+      const memoryUpdate =
+        typeof parsed.memoryUpdate === 'string' && parsed.memoryUpdate.trim().length > 2
+          ? parsed.memoryUpdate.trim()
+          : undefined;
 
       return sendJson(res, 200, {
         replyText: String(parsed.replyText || '').replace(/\*\*/g, '').trim(),
         recipes,
         webHits: matchedFavorite ? [] : webHits,
         suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions.slice(0, 3) : [],
+        memoryUpdate,
       });
     }
 
-    // 2. Automatic Memory Consolidator Agent (turns interaction events into crisp Agent Taste Memory!)
-    if (req.method === 'POST' && parsedUrl.pathname === '/api/consolidate-memory') {
-      const body = await readBody(req);
-      const { events = [], likedRecipes = [], currentMemory = '', preferences = {} } = body;
-      const isZh = preferences.language === 'zh';
-
-      const systemInstruction = `You are a Memory Consolidation Agent for a cooking app.
-Analyze the user's real interaction log (what they asked for like "pad thai" or "milk tea", what they saved, liked, edited, or dismissed) plus their existing Taste Memory.
-Synthesize 3 to 6 concise, accurate bullet points capturing their real tastes, cuisines they're exploring, drink/dessert preferences, and substitutions.
-- If they asked "pad thai", explicitly note interest in Thai cuisine / stir-fried noodles.
-- If they asked "milk tea", explicitly note interest in milk tea & café drinks.
-- Preserve any manual user preferences from existing memory unless contradicted.
-Write 100% in ${isZh ? 'Simplified Chinese (简体中文)' : 'English'}.
-Return ONLY valid JSON: {"memoryLines": ["bullet 1", "bullet 2", ...]}`;
-
-      const userPrompt = `Existing Taste Memory:\n${currentMemory || '(Empty)'}\n\nRecent Interaction Log:\n${formatWeightedSignals(
-        events,
-        likedRecipes
-      )}`;
-
-      const text = await callGemini(
-        systemInstruction,
-        [{ role: 'user', content: userPrompt }],
-        preferences.geminiApiKey,
-        preferences.geminiModel,
-        2048,
-        0.2
-      );
-      const parsed = parseJsonObject(text);
-      const lines = Array.isArray(parsed?.memoryLines)
-        ? parsed.memoryLines.map((s) => String(s).replace(/^[•\-*]\s*/, '').trim()).filter(Boolean)
-        : [];
-      return sendJson(res, 200, {
-        memoryText: lines.map((l) => `• ${l}`).join('\n'),
-        memoryLines: lines,
-      });
-    }
-
-    // 3. True 3-Stage Agentic Recommendation Loop + Web RAG + Real Food Photos!
+    // 2. Single-Call Gemini 4 Hydrogen Recommendations + Native Google Search Grounding + Real Food Photos
     if (req.method === 'POST' && parsedUrl.pathname === '/api/recommend') {
       const body = await readBody(req);
       const { preferences = {}, learnedTaste = {}, likedRecipes = [], excludeTitles = [] } = body;
@@ -655,77 +585,29 @@ Return ONLY valid JSON: {"memoryLines": ["bullet 1", "bullet 2", ...]}`;
       const isZh = preferences.language === 'zh';
       const signalsText = formatWeightedSignals(events, likedRecipes);
 
-      // --- STAGE 1: Taste Planner Agent (Reasons over Event Log + Memory -> Plans 3 Web RAG Queries) ---
-      const plannerPrompt = `You are Stage 1 (Taste Planner Agent) of a food recommendation system.
-Read the user's real interaction history and Agent Taste Memory:
+      const langRule = isZh
+        ? 'CRITICAL: Write tasteInsight, title, subtitle, cuisine, ingredients, and steps 100% in natural Simplified Chinese (简体中文). Keep ONLY "imageSearchQuery" in English (2-4 words).'
+        : 'CRITICAL: Write EVERY field 100% in natural English — ZERO Chinese characters anywhere.';
+
+      const recommendPrompt = `You are Meow Café's personal food curator.
+${langRule}
+Read the user's real interaction signals and Taste Memory, reason about their flavor/texture/effort preferences like a perceptive foodie friend, use Google Search grounding to verify authentic recipes when helpful, and generate 3 cohesive, beginner-friendly recipes they will genuinely crave next.
+
+User signals:
 ${signalsText}
-Agent Taste Memory:
+User's Taste Memory:
 ${preferences.tasteNotes || '(None yet)'}
-Avoid: ${(preferences.avoidIngredients || []).join(', ') || 'None'}
+Avoid ingredients: ${(preferences.avoidIngredients || []).join(', ') || 'None'}
 Already shown/liked (DO NOT repeat): ${excludeTitles.slice(0, 25).join(', ')}
 
-Think like a perceptive foodie friend:
-- If the user asked for "pad thai", they are interested in Thai food -> plan authentic Thai dishes like Pad See Ew, Thai Basil Chicken (Pad Krapow), or Green Curry!
-- If the user asked for "milk tea", they love café tea drinks -> plan Brown Sugar Boba Milk Tea, Roasted Oolong Milk Tea, or Matcha Latte!
-- If the user liked "low-calorie tiramisu", they love light, silky, bittersweet chilled café desserts -> plan Matcha Greek Yogurt Tiramisu, Espresso Milk Pudding, or Yogurt Basque Cheesecake (NEVER random baked lemon cakes or cocktails!).
-- Blend their recent searches + saves + likes coherently.
+Guidelines:
+- Blend their likes, saves, and recent asks coherently (e.g., if they loved a light silky café dessert, suggest cohesive café treats rather than random heavy dishes; if they asked for Thai food, suggest great complementary Thai dishes).
+- Each recipe's "subtitle" MUST be a natural, warm 1-sentence reason connecting back to their real tastes.
+- Include exactly 3 complete recipes with exact beginner-friendly measurements and clear steps.
 
 Return STRICT valid JSON only:
 {
   "tasteInsight": "1 warm, specific human sentence in ${isZh ? 'Simplified Chinese' : 'English'} summarizing what they're into right now",
-  "plannedDishes": [
-    {"dishIdea": "Specific dish name in English", "searchQuery": "3-5 word English DuckDuckGo recipe query", "imageSearchQuery": "2-4 word English food photo query", "whyItFits": "Short reason"}
-  ]
-}
-Include exactly 3 items in "plannedDishes".`;
-
-      const planRaw = await callGemini(
-        plannerPrompt,
-        [{ role: 'user', content: 'Analyze my taste signals and plan 3 cohesive recipe discoveries.' }],
-        preferences.geminiApiKey,
-        preferences.geminiModel,
-        2048,
-        0.5
-      );
-      const plan = parseJsonObject(planRaw) || {};
-      const plannedDishes = Array.isArray(plan.plannedDishes) ? plan.plannedDishes.slice(0, 3) : [];
-      const tasteInsight = typeof plan.tasteInsight === 'string' ? plan.tasteInsight.trim() : '';
-
-      // --- STAGE 2: Parallel Live DuckDuckGo Web RAG Retrieval ---
-      const ragResults = await Promise.all(
-        plannedDishes.map(async (item) => {
-          const hits = await searchLiveWeb(item.searchQuery || item.dishIdea);
-          return { item, hits };
-        })
-      );
-
-      const ragContext = ragResults
-        .map(
-          ({ item, hits }, idx) =>
-            `Dish ${idx + 1} Plan: ${item.dishIdea} (Why: ${item.whyItFits})\n` +
-            `Image Query: ${item.imageSearchQuery || item.dishIdea}\n` +
-            `Live Web RAG Snippets:\n` +
-            (hits.length > 0
-              ? hits.slice(0, 2).map((h) => `  - ${h.title} (${h.domain}): ${h.snippet}`).join('\n')
-              : '  - Use authentic standard recipe proportions')
-        )
-        .join('\n\n');
-
-      // --- STAGE 3: Recipe Generator + Language & Quality Verifier + Real Food Photo Lookup ---
-      const langRule = isZh
-        ? 'CRITICAL: Write title, subtitle, cuisine, ingredients, and steps 100% in natural Simplified Chinese (简体中文). Keep ONLY "imageSearchQuery" in English (2-4 words).'
-        : 'CRITICAL: Write EVERY field 100% in natural English — ZERO Chinese characters anywhere.';
-
-      const generatorPrompt = `You are Stage 3 (Recipe Synthesizer & Verifier) of Simmer.
-${langRule}
-Using the Stage 1 plan and Stage 2 live web RAG snippets below, generate 3 complete, beginner-friendly recipes.
-Each recipe's "subtitle" MUST be a natural human 1-sentence reason connecting back to what the user asked/liked.
-Do NOT repeat any of: ${excludeTitles.slice(0, 25).join(', ')}.
-
-${ragContext}
-
-Return STRICT valid JSON only:
-{
   "recipes": [
     {
       "title": "...",
@@ -745,28 +627,32 @@ Return STRICT valid JSON only:
   ]
 }`;
 
-      const genRaw = await callGemini(
-        generatorPrompt,
-        [{ role: 'user', content: 'Generate the 3 verified recipes now.' }],
+      const { text: genRaw, webHits, searchedQueries } = await callGemini(
+        recommendPrompt,
+        [
+          {
+            role: 'user',
+            content: 'Analyze my taste history and curate 3 cohesive, verified recipes for me now.',
+          },
+        ],
         preferences.geminiApiKey,
         preferences.geminiModel,
-        4096,
-        0.4
+        { maxTokens: 4096, temperature: 0.5, thinkingLevel: 'medium', useGoogleSearch: true }
       );
-      const genParsed = parseJsonObject(genRaw);
-      const rawList = Array.isArray(genParsed?.recipes) ? genParsed.recipes.slice(0, 3) : [];
+      const genParsed = parseJsonObject(genRaw) || {};
+      const tasteInsight =
+        typeof genParsed.tasteInsight === 'string' ? genParsed.tasteInsight.trim() : '';
+      const rawList = Array.isArray(genParsed.recipes) ? genParsed.recipes.slice(0, 3) : [];
 
-      // Fetch real food photos for all 3 recipes in parallel!
       const enriched = await Promise.all(
         rawList.map((r, i) =>
           normalizeRecipeWithPhoto(
             {
               ...r,
-              imageSearchQuery:
-                r.imageSearchQuery || plannedDishes[i]?.imageSearchQuery || plannedDishes[i]?.dishIdea || r.title,
+              imageSearchQuery: r.imageSearchQuery || r.title,
             },
             'ai-rec',
-            ragResults[i]?.hits?.[0]
+            webHits[i] || webHits[0]
           )
         )
       );
@@ -774,11 +660,11 @@ Return STRICT valid JSON only:
       return sendJson(res, 200, {
         tasteInsight,
         recipes: enriched,
-        searchedQueries: plannedDishes.map((d) => d.searchQuery).filter(Boolean),
+        searchedQueries,
       });
     }
 
-    // 4. Edit Recipe via Chat
+    // 3. Edit Recipe via Chat
     if (req.method === 'POST' && parsedUrl.pathname === '/api/edit-recipe') {
       const body = await readBody(req);
       const { recipe, message, preferences = {} } = body;
@@ -797,19 +683,23 @@ Current recipe: ${JSON.stringify({
         steps: recipe.steps.map((s) => s.instruction),
       })}
 Answer any substitution ratio clearly (e.g. honey for sugar = 3/4 ratio) and update the ingredients and steps accordingly.
+If the user reveals a lasting preference or favorite swap (e.g. "prefers oat milk", "less sweet"), include a concise 1-line "memoryUpdate"; otherwise null.
 Return STRICT valid JSON only (no ** asterisks):
-{"replyText":"...","shouldUpdate":true,"recipe":{"title":"...","servings":2,"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"..."}]}}`;
+{"replyText":"...","memoryUpdate":null,"shouldUpdate":true,"recipe":{"title":"...","servings":2,"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"..."}]}}`;
 
-      const text = await callGemini(
+      const { text } = await callGemini(
         systemInstruction,
         [{ role: 'user', content: String(message) }],
         preferences.geminiApiKey,
         preferences.geminiModel,
-        4096,
-        0.3
+        { maxTokens: 4096, temperature: 0.3, thinkingLevel: 'low', useGoogleSearch: false }
       );
       const parsed = parseJsonObject(text);
       const shouldUpdate = Boolean(parsed?.shouldUpdate && parsed?.recipe);
+      const memoryUpdate =
+        typeof parsed?.memoryUpdate === 'string' && parsed.memoryUpdate.trim().length > 2
+          ? parsed.memoryUpdate.trim()
+          : undefined;
       return sendJson(res, 200, {
         replyText: String(parsed?.replyText || text).replace(/\*\*/g, '').trim(),
         wasEdited: shouldUpdate,
@@ -817,17 +707,18 @@ Return STRICT valid JSON only (no ** asterisks):
           ? await normalizeRecipeWithPhoto(parsed.recipe, 'ai-edit', undefined, recipe)
           : undefined,
         webHits: [],
+        memoryUpdate,
       });
     }
 
-    // 5. Food Image Resolver Endpoint (handles EN & Chinese titles cleanly)
+    // 4. Food Image Resolver Endpoint (handles EN & Chinese titles cleanly)
     if (req.method === 'GET' && parsedUrl.pathname === '/api/food-image') {
       const q = parsedUrl.searchParams.get('q') || '';
       const imageUrl = await resolveRealFoodImageUrl(q);
       return sendJson(res, 200, { query: q, imageUrl: imageUrl || null });
     }
 
-    // 6. Translate App Content (EN <-> 中文)
+    // 5. Translate App Content (EN <-> 中文)
     if (req.method === 'POST' && parsedUrl.pathname === '/api/translate') {
       const body = await readBody(req);
       const { targetLanguage = 'en', payload = {}, preferences = {} } = body;
@@ -840,13 +731,12 @@ Translate ALL human-readable text values in the provided JSON object into ${
 Preserve the EXACT JSON structure, all keys, all IDs, numbers, emojis, URLs, and enum values.
 Return ONLY valid JSON matching the exact input shape.`;
 
-      const text = await callGemini(
+      const { text } = await callGemini(
         systemInstruction,
         [{ role: 'user', content: JSON.stringify(payload) }],
         preferences.geminiApiKey,
         preferences.geminiModel,
-        4096,
-        0.1
+        { maxTokens: 4096, temperature: 0.1, thinkingLevel: 'low', useGoogleSearch: false }
       );
       const parsed = parseJsonObject(text);
       if (!parsed) return sendJson(res, 500, { error: 'Translation returned invalid JSON' });

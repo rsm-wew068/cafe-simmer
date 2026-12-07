@@ -44,6 +44,10 @@ interface GeminiGenerateResponse {
     content?: {
       parts?: Array<{ text?: string; thought?: boolean }>;
     };
+    groundingMetadata?: {
+      groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+      webSearchQueries?: string[];
+    };
   }>;
   error?: { message?: string } | string;
 }
@@ -52,45 +56,36 @@ export function isLlmConfigured(prefs: UserPreferences): boolean {
   return Boolean(prefs.geminiApiKey?.trim());
 }
 
-async function fetchWebContextForHf(
-  query: string
-): Promise<{ contextText: string; webHits: WebSearchHit[] }> {
-  const q = query.trim();
-  if (!q) return { contextText: '', webHits: [] };
-  const hits: WebSearchHit[] = [];
-  const snippets: string[] = [];
-
-  try {
-    const controller = new AbortController();
-    const t = setTimeout(() => controller.abort(), 3500);
-    const res = await fetch(
-      `https://en.wikipedia.org/w/api.php?origin=*&action=query&list=search&format=json&srlimit=3&srsearch=${encodeURIComponent(q)}`,
-      { signal: controller.signal }
-    );
-    clearTimeout(t);
-    if (res.ok) {
-      const data = (await res.json()) as {
-        query?: { search?: Array<{ title: string; snippet: string }> };
-      };
-      for (const item of data.query?.search || []) {
-        const cleanSnippet = item.snippet.replace(/<[^>]+>/g, '').trim();
-        hits.push({
-          title: item.title,
-          url: `https://en.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/\s+/g, '_'))}`,
-          snippet: cleanSnippet,
-          domain: 'wikipedia.org',
-        });
-        snippets.push(`- ${item.title}: ${cleanSnippet}`);
-      }
+function extractGroundingMetadata(data: GeminiGenerateResponse): {
+  webHits: WebSearchHit[];
+  searchedQueries: string[];
+} {
+  const meta = data.candidates?.[0]?.groundingMetadata;
+  const chunks = Array.isArray(meta?.groundingChunks) ? meta.groundingChunks : [];
+  const webHits: WebSearchHit[] = [];
+  const seen = new Set<string>();
+  for (const ch of chunks) {
+    const uri = ch?.web?.uri;
+    if (!uri || seen.has(uri)) continue;
+    seen.add(uri);
+    let domain = 'web';
+    try {
+      domain = new URL(uri).hostname.replace(/^www\./, '');
+    } catch {
+      // ignore
     }
-  } catch {
-    // ignore
+    webHits.push({
+      title: String(ch?.web?.title || domain).trim(),
+      url: uri,
+      snippet: '',
+      domain,
+    });
+    if (webHits.length >= 5) break;
   }
-
-  return {
-    contextText: snippets.length ? `\nLive web context:\n${snippets.join('\n')}` : '',
-    webHits: hits.slice(0, 4),
-  };
+  const searchedQueries = Array.isArray(meta?.webSearchQueries)
+    ? meta.webSearchQueries.map((q) => String(q)).filter(Boolean)
+    : [];
+  return { webHits, searchedQueries };
 }
 
 function normalizeLlmRecipe(
@@ -187,53 +182,82 @@ async function callGeminiDirect(
   geminiModel: string,
   systemInstruction: string,
   messages: Array<{ role: 'user' | 'assistant'; content: string }>,
-  searchQuery?: string
-): Promise<{ text: string; webHits: WebSearchHit[] }> {
-  const { contextText, webHits } = searchQuery
-    ? await fetchWebContextForHf(searchQuery)
-    : { contextText: '', webHits: [] };
-
+  options: {
+    useGoogleSearch?: boolean;
+    thinkingLevel?: 'low' | 'medium' | 'high';
+    temperature?: number;
+  } = {}
+): Promise<{ text: string; webHits: WebSearchHit[]; searchedQueries: string[] }> {
   const model = geminiModel.trim() || DEFAULT_GEMINI_MODEL;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 45000);
-  try {
-    const url = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': geminiApiKey,
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: `${systemInstruction}${contextText}` }] },
+  const useGoogleSearch = Boolean(options.useGoogleSearch);
+  const thinkingLevel = options.thinkingLevel || 'low';
+  const temperature = options.temperature ?? 0.45;
+
+  const runRequest = async (withSearch: boolean) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45000);
+    try {
+      const url = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
+      const payload: Record<string, unknown> = {
+        systemInstruction: { parts: [{ text: systemInstruction }] },
         contents: toGeminiContents(messages),
         generationConfig: {
           responseMimeType: 'application/json',
-          temperature: 0.45,
+          temperature,
           maxOutputTokens: 4096,
-          thinkingConfig: { thinkingLevel: 'low' },
+          thinkingConfig: { thinkingLevel },
         },
-      }),
-    });
+      };
+      if (withSearch) {
+        payload.tools = [{ google_search: {} }];
+      }
 
-    const data = (await res.json().catch(() => ({}))) as GeminiGenerateResponse;
-    if (!res.ok) {
-      const errMsg =
-        typeof data.error === 'string'
-          ? data.error
-          : data.error?.message || `Gemini API error (${res.status})`;
-      throw new Error(errMsg);
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': geminiApiKey,
+        },
+        signal: controller.signal,
+        body: JSON.stringify(payload),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as GeminiGenerateResponse;
+      if (!res.ok) {
+        const errMsg =
+          typeof data.error === 'string'
+            ? data.error
+            : data.error?.message || `Gemini API error (${res.status})`;
+        const err = new Error(errMsg) as Error & { status?: number };
+        err.status = res.status;
+        throw err;
+      }
+      const parts = data.candidates?.[0]?.content?.parts || [];
+      const text = parts
+        .filter((p) => !p.thought && typeof p.text === 'string')
+        .map((p) => p.text || '')
+        .join('')
+        .trim();
+      const { webHits, searchedQueries } = extractGroundingMetadata(data);
+      return { text, webHits, searchedQueries };
+    } finally {
+      clearTimeout(timer);
     }
-    const parts = data.candidates?.[0]?.content?.parts || [];
-    const text = parts
-      .filter((p) => !p.thought && typeof p.text === 'string')
-      .map((p) => p.text || '')
-      .join('')
-      .trim();
-    return { text, webHits };
-  } finally {
-    clearTimeout(timer);
+  };
+
+  try {
+    return await runRequest(useGoogleSearch);
+  } catch (err) {
+    const status = (err as { status?: number })?.status;
+    const msg = err instanceof Error ? err.message : '';
+    if (
+      useGoogleSearch &&
+      status === 400 &&
+      /tool|search|json|mime|unsupported|grounding/i.test(msg)
+    ) {
+      return await runRequest(false);
+    }
+    throw err;
   }
 }
 
@@ -255,7 +279,7 @@ export async function chatWithLlmWebSearch(
     );
   }
 
-  // Primary route: Simmer DuckDuckGo + Gemini proxy backend
+  // Primary route: Simmer Gemini 4 Hydrogen + Google Search Grounding proxy backend
   if (prefs.backendUrl?.trim()) {
     try {
       const base = prefs.backendUrl.trim().replace(/\/+$/, '');
@@ -355,7 +379,7 @@ Return ONLY valid JSON (no markdown fences, no ** asterisks in replyText):
     prefs.geminiModel || DEFAULT_GEMINI_MODEL,
     systemInstruction,
     messages,
-    userQuery
+    { useGoogleSearch: true, thinkingLevel: 'low', temperature: 0.45 }
   );
   const parsed = parseJsonObjectFromText(text);
   if (!parsed) {
@@ -496,89 +520,6 @@ export interface LlmRecommendResponse {
   searchedQueries?: string[];
 }
 
-export async function consolidateTasteMemoryWithLlm(
-  learnedTaste: LearnedTasteProfile,
-  likedRecipes: Recipe[],
-  prefs: UserPreferences
-): Promise<string | null> {
-  const geminiApiKey = prefs.geminiApiKey?.trim();
-  if (!geminiApiKey) return null;
-
-  const events = learnedTaste.events || [];
-  if (events.length === 0 && likedRecipes.length === 0) return null;
-
-  const compactLiked = likedRecipes.slice(0, 6).map((r) => ({
-    title: r.title,
-    cuisine: r.cuisine,
-    mealType: r.mealType,
-    ingredients: r.ingredients.slice(0, 6).map((i) => i.name),
-  }));
-
-  if (prefs.backendUrl?.trim()) {
-    try {
-      const base = prefs.backendUrl.trim().replace(/\/+$/, '');
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 18000);
-      try {
-        const res = await fetch(`${base}/api/consolidate-memory`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            events,
-            likedRecipes: compactLiked,
-            currentMemory: prefs.tasteNotes || '',
-            preferences: prefs,
-          }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { memoryText?: string };
-          if (data.memoryText?.trim()) return data.memoryText.trim();
-        }
-      } finally {
-        clearTimeout(timeout);
-      }
-    } catch {
-      // fall through to direct HF
-    }
-  }
-
-  const isZh = prefs.language === 'zh';
-  const systemInstruction = `You are a Memory Consolidation Agent for a cooking app.
-Turn the user's recent interaction events (asked queries like "pad thai" or "milk tea", saved/liked dishes, edits) into 3 to 6 concise taste memory bullets in ${
-    isZh ? 'Simplified Chinese (简体中文)' : 'English'
-  }.
-Return ONLY valid JSON: {"memoryLines": ["...", "..."]}`;
-
-  const summaryLines = [
-    ...events.slice(0, 12).map((e) => `[${e.kind}] ${e.summary}`),
-    ...compactLiked.map((r) => `[liked] ${r.title} (${r.cuisine})`),
-  ].join('\n');
-
-  try {
-    const { text } = await callGeminiDirect(
-      geminiApiKey,
-      prefs.geminiModel || DEFAULT_GEMINI_MODEL,
-      systemInstruction,
-      [
-        {
-          role: 'user',
-          content: `Existing memory:\n${prefs.tasteNotes || '(Empty)'}\n\nRecent events:\n${summaryLines}`,
-        },
-      ]
-    );
-    const parsed = parseJsonObjectFromText(text);
-    const lines = Array.isArray(parsed?.memoryLines)
-      ? (parsed.memoryLines as string[])
-          .map((s) => String(s).replace(/^[•\-*]\s*/, '').trim())
-          .filter(Boolean)
-      : [];
-    return lines.length > 0 ? lines.map((l) => `• ${l}`).join('\n') : null;
-  } catch {
-    return null;
-  }
-}
-
 export async function recommendRecipesWithLlm(
   prefs: UserPreferences,
   learnedTaste: LearnedTasteProfile,
@@ -659,8 +600,7 @@ Do NOT repeat: ${excludeTitles.slice(0, 25).join(', ')}
 Return ONLY valid JSON:
 {"tasteInsight":"1 warm human sentence about their palate","recipes":[{"title":"...","subtitle":"Natural human reason...","cuisine":"...","mealType":"Dinner|Drink|Lunch|Breakfast|Dessert|Snack","difficulty":"Beginner","prepMinutes":10,"cookMinutes":10,"servings":2,"emoji":"🍮","dietaryTags":[],"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"..."}]}]}`;
 
-  const searchSeed = learnedTaste.likedRecipeTitles[0] || prefs.tasteNotes || 'easy recipe';
-  const { text, webHits } = await callGeminiDirect(
+  const { text, webHits, searchedQueries } = await callGeminiDirect(
     geminiApiKey,
     prefs.geminiModel || DEFAULT_GEMINI_MODEL,
     systemInstruction,
@@ -672,13 +612,13 @@ Return ONLY valid JSON:
           : 'Think like a foodie friend, summarize my palate, and recommend 3 cohesive recipes in 100% English.',
       },
     ],
-    searchSeed
+    { useGoogleSearch: true, thinkingLevel: 'medium', temperature: 0.5 }
   );
   const parsed = parseJsonObjectFromText(text);
   const list = Array.isArray(parsed?.recipes) ? (parsed.recipes as Array<Partial<Recipe>>) : [];
   const enriched = await Promise.all(
     list.slice(0, 3).map(async (r, idx) => {
-      const norm = normalizeLlmRecipe(r, 'ai-rec', webHits[idx]);
+      const norm = normalizeLlmRecipe(r, 'ai-rec', webHits[idx] || webHits[0]);
       if (!norm.imageUrl) {
         const imgQ = String((r as { imageSearchQuery?: string }).imageSearchQuery || norm.title);
         norm.imageUrl = await resolveRealFoodImageUrl(imgQ);
@@ -689,6 +629,7 @@ Return ONLY valid JSON:
   return {
     tasteInsight: typeof parsed?.tasteInsight === 'string' ? parsed.tasteInsight.trim() : undefined,
     recipes: enriched,
+    searchedQueries,
   };
 }
 

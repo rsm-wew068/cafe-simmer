@@ -33,7 +33,6 @@ import {
   recordNotForMeSignal,
 } from './src/services/tasteLearningEngine';
 import {
-  consolidateTasteMemoryWithLlm,
   isLlmConfigured,
   needsTranslationForLanguage,
   translateAppContentWithLlm,
@@ -325,45 +324,47 @@ function MainApp() {
   };
 
   // Records every user interaction (ask, edit, save, like, dismiss) into the Event Log
-  // AND triggers automatic background Agent Memory consolidation!
+  // and optionally appends an inline memoryUpdate returned by Gemini 4 Hydrogen.
   const recordInteractionAndConsolidate = (
     kind: TasteEventKind,
     summary: string,
     meta?: { cuisine?: string; mealType?: string; ingredients?: string[] },
-    baseProfile?: LearnedTasteProfile
+    baseProfile?: LearnedTasteProfile,
+    inlineMemoryUpdate?: string
   ) => {
-    const gen = resetGenRef.current;
     const startProfile = baseProfile || learnedTaste;
     const nextProfile = appendTasteEvent(startProfile, kind, summary, meta);
     setLearnedTaste(nextProfile);
     saveLearnedTaste(nextProfile).catch(() => {});
 
-    // Run Memory Consolidation Agent in background if HF token is connected
-    if (isLlmConfigured(preferences)) {
-      const likedRecipesList = allRecipes.filter((r) => likedIds.includes(r.id));
-      consolidateTasteMemoryWithLlm(nextProfile, likedRecipesList, preferences)
-        .then((consolidated) => {
-          // Ignore stale consolidation if user clicked Reset while request was in flight
-          if (gen !== resetGenRef.current) return;
-          if (consolidated && consolidated.trim()) {
-            setPreferences((prev) => {
-              if (prev.tasteNotes?.trim() === consolidated.trim()) return prev;
-              const updated = { ...prev, tasteNotes: consolidated.trim() };
-              savePreferences(updated).catch(() => {});
-              return updated;
-            });
-          }
-        })
-        .catch(() => {});
+    const cleanNote = inlineMemoryUpdate?.trim();
+    if (cleanNote && cleanNote.length > 2) {
+      setPreferences((prev) => {
+        const existing = prev.tasteNotes?.trim() || '';
+        if (existing.toLowerCase().includes(cleanNote.toLowerCase())) return prev;
+        const bullet = cleanNote.startsWith('•') ? cleanNote : `• ${cleanNote}`;
+        const updated = {
+          ...prev,
+          tasteNotes: existing ? `${existing}\n${bullet}` : bullet,
+        };
+        savePreferences(updated).catch(() => {});
+        return updated;
+      });
     }
   };
 
-  const handleRecordChatAsk = (query: string, generated?: Recipe) => {
-    recordInteractionAndConsolidate('chat_ask', query, {
-      cuisine: generated?.cuisine,
-      mealType: generated?.mealType,
-      ingredients: generated?.ingredients.map((i) => i.name),
-    });
+  const handleRecordChatAsk = (query: string, generated?: Recipe, memoryUpdate?: string) => {
+    recordInteractionAndConsolidate(
+      'chat_ask',
+      query,
+      {
+        cuisine: generated?.cuisine,
+        mealType: generated?.mealType,
+        ingredients: generated?.ingredients.map((i) => i.name),
+      },
+      undefined,
+      memoryUpdate
+    );
   };
 
   const handleRecordRecipeEdit = (recipe: Recipe, editMessage: string) => {

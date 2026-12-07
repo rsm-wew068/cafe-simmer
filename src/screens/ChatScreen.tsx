@@ -42,7 +42,7 @@ interface ChatScreenProps {
   onToggleLanguage: () => void;
   onOpenPreferences: () => void;
   onQuickSaveGeminiKey: (apiKey: string) => void;
-  onRecordChatAsk: (query: string, generated?: Recipe) => void;
+  onRecordChatAsk: (query: string, generated?: Recipe, memoryUpdate?: string) => void;
   onSelectRecipe: (recipe: Recipe) => void;
   onToggleSave: (recipe: Recipe) => void;
   onToggleLike: (recipe: Recipe) => void;
@@ -343,7 +343,7 @@ export function ChatScreen({
       if (response.recipes.length > 0) {
         onAddDiscoveredRecipes(response.recipes);
       }
-      onRecordChatAsk(text, response.recipes[0]);
+      onRecordChatAsk(text, response.recipes[0], response.memoryUpdate);
 
       const assistantMsg: ChatMessage = {
         id: `bot-${Date.now()}`,
