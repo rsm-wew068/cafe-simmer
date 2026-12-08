@@ -16,7 +16,7 @@ execSync(
 );
 
 const { BEGINNER_RECIPES } = await import(`${OUT_DIR}/data/beginnerRecipes.js`);
-const { detectTimerFromText, detectBeginnerTip, parseIsoDurationMinutes } =
+const { detectTimerFromText, detectBeginnerTip, parseIsoDurationMinutes, matchIngredientsForStep } =
   await import(`${OUT_DIR}/data/cookingGlossary.js`);
 const { TRANSLATIONS } = await import(`${OUT_DIR}/i18n/translations.js`);
 const {
@@ -180,6 +180,30 @@ await test('Cooking glossary timer extraction (EN & ZH), tips, and ISO duration 
   const tip = detectBeginnerTip('Cook pasta until al dente');
   assert.ok(tip && tip.includes('al dente'));
   assert.equal(parseIsoDurationMinutes('PT1H15M'), 75);
+
+  // Inline step ingredient amount matching (ZH & EN)
+  const zhIngs = [
+    { name: '奶油奶酪（室温软化）', amount: '200g', category: 'Dairy' },
+    { name: '细砂糖', amount: '45g', category: 'Pantry' },
+    { name: '淡奶油', amount: '120ml', category: 'Dairy' },
+    { name: '抹茶粉', amount: '8g', category: 'Pantry' },
+  ];
+  const matchedZh = matchIngredientsForStep('奶油奶酪切小块，加入细砂糖和抹茶粉拌匀。', zhIngs);
+  assert.deepEqual(
+    matchedZh.map((i) => i.amount),
+    ['200g', '45g', '8g']
+  );
+
+  const enIngs = [
+    { name: 'Cream cheese (softened)', amount: '200g', category: 'Dairy' },
+    { name: 'Granulated sugar', amount: '45g', category: 'Pantry' },
+    { name: 'Large eggs', amount: '2', category: 'Dairy' },
+  ];
+  const matchedEn = matchIngredientsForStep('Beat cream cheese with sugar until smooth, then add eggs.', enIngs);
+  assert.deepEqual(
+    matchedEn.map((i) => i.amount),
+    ['200g', '45g', '2']
+  );
 });
 
 await test('System-1 Decisions API Food-Science harness & multimodal Cook Mode Photo Coach wired', () => {

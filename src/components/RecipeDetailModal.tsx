@@ -24,6 +24,7 @@ import {
   categorizeIngredient,
   detectBeginnerTip,
   detectTimerFromText,
+  matchIngredientsForStep,
 } from '../data/cookingGlossary';
 import { editRecipeWithLlm } from '../services/llmRecipeService';
 import { getT } from '../i18n/translations';
@@ -616,29 +617,47 @@ export function RecipeDetailModal({
               <Text style={[styles.sectionTitle, { marginTop: SPACING.lg }]}>
                 {t.stepsOverview} ({recipe.steps.length})
               </Text>
-              {recipe.steps.map((step, i) => (
-                <View key={i} style={styles.stepPreviewCard}>
-                  <View style={styles.stepNumBadge}>
-                    <Text style={styles.stepNumText}>{i + 1}</Text>
+              {recipe.steps.map((step, i) => {
+                const stepIngredients = matchIngredientsForStep(
+                  step.instruction,
+                  recipe.ingredients
+                );
+                return (
+                  <View key={i} style={styles.stepPreviewCard}>
+                    <View style={styles.stepNumBadge}>
+                      <Text style={styles.stepNumText}>{i + 1}</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.stepPreviewText}>{step.instruction}</Text>
+                      {stepIngredients.length > 0 ? (
+                        <View style={styles.stepIngPillsRow}>
+                          {stepIngredients.map((ing, idx) => (
+                            <View key={`${ing.name}-${idx}`} style={styles.stepIngPill}>
+                              <Text style={styles.stepIngPillName}>{ing.name}</Text>
+                              <Text style={styles.stepIngPillAmt}>
+                                {scaleAmount(ing.amount, scale)}
+                              </Text>
+                            </View>
+                          ))}
+                        </View>
+                      ) : null}
+                      {step.timerSeconds ? (
+                        <View style={styles.stepTimerChip}>
+                          <Ionicons
+                            name="timer-outline"
+                            size={13}
+                            color={COLORS.terracotta}
+                          />
+                          <Text style={styles.stepTimerText}>
+                            {step.timerLabel ||
+                              `${Math.max(1, Math.round(step.timerSeconds / 60))} min`}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
                   </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.stepPreviewText}>{step.instruction}</Text>
-                    {step.timerSeconds ? (
-                      <View style={styles.stepTimerChip}>
-                        <Ionicons
-                          name="timer-outline"
-                          size={13}
-                          color={COLORS.terracotta}
-                        />
-                        <Text style={styles.stepTimerText}>
-                          {step.timerLabel ||
-                            `${Math.max(1, Math.round(step.timerSeconds / 60))} min`}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                </View>
-              ))}
+                );
+              })}
             </ScrollView>
           )}
 
@@ -1051,4 +1070,23 @@ const styles = StyleSheet.create({
   editTextArea: { minHeight: 130, textAlignVertical: 'top' },
   cancelEditBtn: { marginTop: 16, alignItems: 'center', paddingVertical: 12 },
   cancelEditText: { fontSize: 14, fontWeight: '700', color: COLORS.inkMuted },
+  stepIngPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 8,
+  },
+  stepIngPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.bgWarm,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  stepIngPillName: { fontSize: 11, fontWeight: '600', color: COLORS.inkSecondary },
+  stepIngPillAmt: { fontSize: 11, fontWeight: '800', color: COLORS.terracotta },
 });

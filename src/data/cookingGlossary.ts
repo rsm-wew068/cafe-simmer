@@ -1,4 +1,4 @@
-import { IngredientCategory } from '../types/recipe';
+import { IngredientCategory, IngredientItem } from '../types/recipe';
 
 export interface TechniqueTip {
   term: string;
@@ -192,6 +192,135 @@ export function detectTimerFromText(
   instruction: string
 ): DetectedTimer | undefined {
   return detectAllTimersFromText(instruction)[0];
+}
+
+const EN_MODIFIERS = new Set([
+  'fresh',
+  'unsalted',
+  'salted',
+  'cold',
+  'warm',
+  'hot',
+  'room',
+  'temperature',
+  'large',
+  'medium',
+  'small',
+  'fine',
+  'granulated',
+  'powdered',
+  'icing',
+  'caster',
+  'brown',
+  'white',
+  'whole',
+  'skim',
+  'heavy',
+  'whipping',
+  'organic',
+  'extra',
+  'virgin',
+  'chopped',
+  'minced',
+  'sliced',
+  'diced',
+  'melted',
+  'softened',
+  'sifted',
+  'optional',
+  'all',
+  'purpose',
+  'plain',
+  'pure',
+  'raw',
+  'cooked',
+  'dry',
+  'dried',
+  'ground',
+]);
+
+/**
+ * Matches ingredients from recipe.ingredients that are referenced in a given step instruction
+ * (works for both English and Chinese recipes so exact amounts appear right inside every step!).
+ */
+export function matchIngredientsForStep(
+  instruction: string,
+  ingredients: IngredientItem[] = []
+): IngredientItem[] {
+  const stepText = String(instruction || '');
+  if (!stepText.trim() || !ingredients.length) return [];
+  const stepLower = stepText.toLowerCase();
+  const matched: Array<{ index: number; item: IngredientItem }> = [];
+  const seen = new Set<string>();
+
+  for (const ing of ingredients) {
+    if (!ing?.name || !ing.amount?.trim()) continue;
+    const key = ing.name.trim().toLowerCase();
+    if (seen.has(key)) continue;
+
+    // Strip parenthetical prep notes like "奶油奶酪（室温软化）" or "Butter (melted)"
+    const cleaned = ing.name
+      .replace(/[（(][^）)]*[）)]/g, '')
+      .replace(/[,，].*$/, '')
+      .trim();
+    if (!cleaned) continue;
+
+    const isCjk = /[\u4e00-\u9fff]/.test(cleaned);
+    let matchIdx = -1;
+
+    if (isCjk) {
+      matchIdx = stepText.indexOf(cleaned);
+      if (matchIdx === -1 && cleaned.length >= 3) {
+        // Check meaningful 2-char core endings (e.g. 低筋面粉->面粉, 无盐黄油->黄油, 细砂糖->砂糖, 蛋黄->蛋黄)
+        const tail2 = cleaned.slice(-2);
+        const head2 = cleaned.slice(0, 2);
+        // Avoid ambiguous "奶油" matching "奶油奶酪" if cleaned is "淡奶油"
+        if (tail2 === '奶油' && stepText.includes('奶油奶酪') && !stepText.replace(/奶油奶酪/g, '').includes('奶油')) {
+          matchIdx = -1;
+        } else {
+          matchIdx = stepText.indexOf(tail2);
+          if (matchIdx === -1 && head2 !== '无盐' && head2 !== '低筋' && head2 !== '高筋' && head2 !== '全脂') {
+            matchIdx = stepText.indexOf(head2);
+          }
+        }
+      }
+      if (matchIdx === -1 && cleaned.includes('蛋') && (stepText.includes('鸡蛋') || stepText.includes('蛋液') || stepText.includes('全蛋'))) {
+        if (cleaned.includes('黄')) {
+          matchIdx = stepText.indexOf('蛋黄');
+        } else if (cleaned.includes('白') || cleaned.includes('清')) {
+          matchIdx = stepText.indexOf('蛋白');
+        } else {
+          matchIdx = stepText.indexOf('蛋');
+        }
+      }
+    } else {
+      const cleanedLower = cleaned.toLowerCase();
+      matchIdx = stepLower.indexOf(cleanedLower);
+      if (matchIdx === -1) {
+        // Try singular/plural core words
+        const words = cleanedLower
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length >= 3 && !EN_MODIFIERS.has(w));
+        for (const w of words) {
+          const stem = w.endsWith('es') && w.length > 4 ? w.slice(0, -2) : w.endsWith('s') && w.length > 3 ? w.slice(0, -1) : w;
+          const re = new RegExp(`\\b${stem}e?s?\\b`, 'i');
+          const m = stepLower.match(re);
+          if (m && m.index !== undefined) {
+            matchIdx = m.index;
+            break;
+          }
+        }
+      }
+    }
+
+    if (matchIdx !== -1) {
+      seen.add(key);
+      matched.push({ index: matchIdx, item: ing });
+    }
+  }
+
+  matched.sort((a, b) => a.index - b.index);
+  return matched.map((m) => m.item);
 }
 
 export function categorizeIngredient(name: string): IngredientCategory {

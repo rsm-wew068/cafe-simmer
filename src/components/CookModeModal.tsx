@@ -21,7 +21,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
 import { Ionicons } from '@expo/vector-icons';
 import { CookCoachMessage, Language, Recipe, UserPreferences } from '../types/recipe';
-import { detectAllTimersFromText } from '../data/cookingGlossary';
+import { detectAllTimersFromText, matchIngredientsForStep } from '../data/cookingGlossary';
 import { askCookCoachWithPhoto } from '../services/llmRecipeService';
 import { getT } from '../i18n/translations';
 import { COLORS, RADIUS, SPACING } from '../theme/theme';
@@ -103,6 +103,10 @@ export function CookModeModal({
   const detectedTimers = currentStep
     ? detectAllTimersFromText(currentStep.instruction)
     : [];
+  const stepIngredients =
+    currentStep && recipe
+      ? matchIngredientsForStep(currentStep.instruction, recipe.ingredients)
+      : [];
 
   const cancelScheduledTimerNotification = useCallback(async () => {
     const id = scheduledNotifIdRef.current;
@@ -523,6 +527,21 @@ export function CookModeModal({
               <Text style={styles.stepInstruction}>
                 {currentStep?.instruction}
               </Text>
+              {stepIngredients.length > 0 ? (
+                <View style={styles.cookStepIngWrap}>
+                  <Text style={styles.cookStepIngLabel}>
+                    {isZh ? '本步用量' : 'THIS STEP'}
+                  </Text>
+                  <View style={styles.cookStepIngRow}>
+                    {stepIngredients.map((ing, idx) => (
+                      <View key={`${ing.name}-${idx}`} style={styles.cookStepIngPill}>
+                        <Text style={styles.cookStepIngName}>{ing.name}</Text>
+                        <Text style={styles.cookStepIngAmt}>{ing.amount}</Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
             </View>
 
             <View style={styles.timerCard}>
@@ -973,6 +992,33 @@ const styles = StyleSheet.create({
   stepCounter: { fontSize: 13, fontWeight: '800', letterSpacing: 1.4, color: '#D2C2B0', marginBottom: 12 },
   stepCard: { backgroundColor: COLORS.surface, borderRadius: RADIUS.xl, padding: SPACING.xl, marginBottom: SPACING.lg },
   stepInstruction: { fontSize: 21, fontWeight: '700', color: COLORS.ink, lineHeight: 31 },
+  cookStepIngWrap: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  cookStepIngLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1,
+    color: COLORS.inkMuted,
+    marginBottom: 8,
+  },
+  cookStepIngRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  cookStepIngPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.bgWarm,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+  },
+  cookStepIngName: { fontSize: 13, fontWeight: '600', color: COLORS.ink },
+  cookStepIngAmt: { fontSize: 13, fontWeight: '800', color: COLORS.terracotta },
   timerCard: {
     backgroundColor: '#2B221D',
     borderRadius: RADIUS.lg,

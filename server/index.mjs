@@ -832,6 +832,7 @@ export async function handleApiRequest(req, res) {
 ${langRule}
 Use web search whenever helpful to verify authentic proportions, baking temperatures, or trending café drinks.
 FOOD-SCIENCE HONESTY RULE: Never blindly say "yes" to an ingredient swap or equipment change unless it actually works chemically and thermally (e.g., milk vs. heavy cream fat/water ratio, air fryer top-heat scorching, minimum appliance temp). Push back honestly if impossible, or include real compensations + a physical doneness cue.
+INLINE AMOUNTS RULE: Always write the exact ingredient measurement inline inside every step instruction (e.g., "Whisk 200g cream cheese with 45g sugar" / "加入200g奶油奶酪和45g细砂糖拌匀") so the cook never has to scroll back up to check amounts.
 FLEXIBLE RECIPE & LIKED/SAVED FAVORITES RULE:
 - Below are the ONLY recipes the user has already Liked or Saved to their Cookbook (their kept recipes): ${favoriteRecipesSummary}
 - ONLY when the user asks for a dish that matches one of their Liked or Saved recipes AND they are NOT asking for a tweak, change, or different style: set "matchedFavoriteRecipeId" to that exact recipe's "id" (and set "recipe": null) so the app shows their exact kept recipe without duplicating or altering it.
@@ -990,7 +991,7 @@ Already shown/liked (DO NOT repeat): ${excludeTitles.slice(0, 25).join(', ')}
 Guidelines:
 - Blend their likes, saves, and recent asks coherently (e.g., if they loved a light silky café dessert, suggest cohesive café treats rather than random heavy dishes; if they asked for Thai food, suggest great complementary Thai dishes).
 - Each recipe's "subtitle" MUST be a natural, warm 1-sentence reason connecting back to their real tastes.
-- Include exactly 3 complete recipes with exact beginner-friendly measurements and clear steps.
+- Include exactly 3 complete recipes with exact beginner-friendly measurements and clear steps (always include exact ingredient amounts inline inside each step so the cook never has to scroll back up).
 
 Return STRICT valid JSON only:
 {
@@ -1071,7 +1072,7 @@ Current recipe: ${JSON.stringify({
         ingredients: recipe.ingredients,
         steps: recipe.steps.map((s) => s.instruction),
       })}
-Answer any substitution ratio honestly based on real food chemistry (never blindly say yes if a swap won't work — explain why or add real compensations like starch/butter/foil tenting) and update the ingredients and steps accordingly.
+Answer any substitution ratio honestly based on real food chemistry (never blindly say yes if a swap won't work — explain why or add real compensations like starch/butter/foil tenting) and update the ingredients and steps accordingly (always include exact ingredient amounts inline inside each step so the cook never has to scroll back up).
 If the user reveals a lasting preference, equipment limit (e.g. "air fryer min temp 300F"), or favorite swap, include a concise 1-line "memoryUpdate"; otherwise null.
 Return STRICT valid JSON only (no ** asterisks):
 {"replyText":"...","memoryUpdate":null,"shouldUpdate":true,"recipe":{"title":"...","servings":2,"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"..."}]}}`;
