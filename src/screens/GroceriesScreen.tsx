@@ -164,13 +164,14 @@ export function GroceriesScreen({
                         size={19}
                         color={item.checked ? COLORS.basil : COLORS.ink}
                       />
-                      <View style={{ flex: 1 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
                         <View style={styles.rowTop}>
                           <Text
                             style={[
                               styles.itemName,
                               item.checked && styles.itemChecked,
                             ]}
+                            numberOfLines={1}
                           >
                             {item.name}
                           </Text>
@@ -182,6 +183,7 @@ export function GroceriesScreen({
                                   styles.itemAmt,
                                   item.checked && styles.itemChecked,
                                 ]}
+                                numberOfLines={2}
                               >
                                 {item.amount}
                               </Text>
@@ -306,7 +308,7 @@ const styles = StyleSheet.create({
     borderStyle: 'dotted',
     gap: 10,
   },
-  rowCheckArea: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  rowCheckArea: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 },
   rowTop: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -315,28 +317,28 @@ const styles = StyleSheet.create({
   itemName: {
     fontFamily: FONTS.serif,
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: '600',
     color: COLORS.ink,
+    flexShrink: 1,
   },
   dotLeader: {
     flex: 1,
+    minWidth: 10,
     height: 1,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.borderStrong,
     borderStyle: 'dotted',
-    marginTop: 4,
+    marginTop: 3,
     opacity: 0.4,
   },
   itemAmt: {
-    fontSize: 16,
-    fontWeight: '800',
+    fontSize: 13.5,
+    fontWeight: '700',
     color: COLORS.terracotta,
     fontVariant: ['tabular-nums'],
-    backgroundColor: COLORS.terracottaSoft,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 2,
-    overflow: 'hidden',
+    flexShrink: 1,
+    maxWidth: '48%',
+    textAlign: 'right',
   },
   itemChecked: { textDecorationLine: 'line-through', color: COLORS.inkMuted },
   fromText: {

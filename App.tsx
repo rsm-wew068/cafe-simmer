@@ -109,7 +109,14 @@ function MainApp() {
       setAiRecommendations(state.aiRecommendations);
       const { merged: dedupedGroceries } = mergeGroceryList(state.groceries);
       setGroceries(dedupedGroceries);
-      if (dedupedGroceries.length !== state.groceries.length) {
+      const groceriesChanged =
+        dedupedGroceries.length !== state.groceries.length ||
+        dedupedGroceries.some(
+          (g, idx) =>
+            g.amount !== state.groceries[idx]?.amount ||
+            g.category !== state.groceries[idx]?.category
+        );
+      if (groceriesChanged) {
         saveGroceries(dedupedGroceries).catch(() => {});
       }
       setCookedHistory(state.cookedHistory);

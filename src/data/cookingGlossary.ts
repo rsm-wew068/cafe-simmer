@@ -544,21 +544,21 @@ export function categorizeIngredient(name: string): IngredientCategory {
     return 'Dairy & Eggs';
   }
   if (
-    /(tomato|onion|garlic|spinach|broccoli|carrot|pepper|avocado|lemon|lime|cilantro|basil|parsley|scallion|green onion|mushroom|zucchini|potato|lettuce|cucumber|ginger|cabbage|corn|pea|berry|banana|apple|jalapeno|kale|celery|黄瓜|大蒜|蒜|生姜|姜|葱|洋葱|红葱头|番茄|西红柿|土豆|茄子|青椒|红椒|辣椒|小米辣|香菜|西兰花|青菜|生菜|白菜|胡萝卜|香菇|蘑菇|金针菇|柠檬|草莓|芒果|牛油果|蓝莓|苹果|香蕉)/.test(
+    /(tomato|onion|garlic|spinach|broccoli|carrot|pepper|avocado|lemon|lime|cilantro|basil|parsley|scallion|green onion|mushroom|zucchini|potato|lettuce|cucumber|ginger|cabbage|corn|pea|berry|banana|apple|jalapeno|kale|celery|黄瓜|黃瓜|大蒜|蒜|生姜|生薑|姜|薑|葱|蔥|洋葱|洋蔥|红葱头|紅蔥頭|番茄|西红柿|西紅柿|土豆|茄子|青椒|红椒|紅椒|甜椒|辣椒|小米辣|香菜|西兰花|西蘭花|青菜|生菜|罗美|羅美|白菜|胡萝卜|胡蘿蔔|红萝卜|紅蘿蔔|香菇|蘑菇|金针菇|柠檬|檸檬|草莓|芒果|牛油果|蓝莓|藍莓|苹果|蘋果|香蕉)/.test(
       lower
     )
   ) {
     return 'Produce';
   }
   if (
-    /(salt|pepper|paprika|cumin|oregano|thyme|chili|soy sauce|vinegar|sesame oil|olive oil|honey|maple|mustard|sriracha|mayo|ketchup|curry|cinnamon|garam|fish sauce|oyster sauce|sauce|spice|herb|red pepper flake|酱油|生抽|老抽|蚝油|料酒|米酒|醋|陈醋|米醋|香油|芝麻油|花椒|八角|桂皮|五香粉|胡椒|盐|味精|鸡精|豆瓣酱|甜面酱|辣椒油|辣椒粉|咖喱|蜂蜜|糖浆|芝麻)/.test(
+    /(salt|pepper|paprika|cumin|oregano|thyme|chili|soy sauce|vinegar|sesame oil|olive oil|honey|maple|mustard|sriracha|mayo|ketchup|curry|cinnamon|garam|fish sauce|oyster sauce|sauce|spice|herb|red pepper flake|酱油|醬油|生抽|老抽|蚝油|蠔油|料酒|米酒|醋|陈醋|米醋|香油|芝麻油|麻油|花椒|八角|桂皮|五香粉|胡椒|盐|鹽|味精|鸡精|豆瓣酱|甜面酱|辣椒油|辣椒粉|咖喱|蜂蜜|糖浆|芝麻|橄榄油|橄欖油)/.test(
       lower
     )
   ) {
     return 'Spices & Sauces';
   }
   if (
-    /(pasta|spaghetti|noodle|rice|bread|tortilla|flour|oat|quinoa|broth|stock|coconut milk|bean|sugar|oil|panko|breadcrumb|peanut butter|almond|walnut|ramen|米|大米|糯米|面粉|面条|意面|河粉|粉丝|面包|吐司|燕麦|冰糖|白糖|砂糖|红糖|食用油|植物油|花生油|玉米油|淀粉|生粉|抹茶粉|可可粉|茶叶|咖啡|珍珠|花生|核桃|杏仁|高汤)/.test(
+    /(pasta|spaghetti|noodle|rice|bread|tortilla|flour|oat|quinoa|broth|stock|coconut milk|bean|sugar|oil|panko|breadcrumb|peanut butter|almond|walnut|ramen|米|大米|糯米|面粉|麵粉|面条|麵條|意面|意麵|河粉|粉丝|面包|麵包|吐司|燕麦|燕麥|冰糖|白糖|砂糖|红糖|紅糖|黑糖|食用油|植物油|花生油|玉米油|淀粉|澱粉|生粉|抹茶粉|可可粉|茶叶|茶葉|咖啡|珍珠|花生|核桃|杏仁|高汤|高湯)/.test(
       lower
     )
   ) {
@@ -639,8 +639,31 @@ export function canonicalIngredientKey(name: string): string {
   return finalEn;
 }
 
+/**
+ * Strips prep notes / parenthetical hints from grocery quantities so amounts stay short & summable:
+ * e.g. "4瓣，切末（蒜香更突出）" -> "4瓣", "6瓣，拍裂" -> "6瓣", "2 cloves, minced" -> "2 cloves"
+ */
+export function cleanGroceryAmount(raw?: string): string {
+  const s = String(raw || '')
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/[,，;；、].*$/, '')
+    .trim();
+  return s || String(raw || '').trim();
+}
+
+function normalizeCombinedGroceryAmount(raw?: string): string | undefined {
+  const str = String(raw || '').trim();
+  if (!str) return undefined;
+  const parts = str
+    .split(/\s*\+\s*/)
+    .map((p) => cleanGroceryAmount(p))
+    .filter(Boolean);
+  if (parts.length === 0) return undefined;
+  return parts.reduce<string | undefined>((acc, part) => combineGroceryAmounts(acc, part), undefined);
+}
+
 function parseLeadingAmount(raw: string): { num: number; unit: string } | null {
-  const s = raw.trim();
+  const s = cleanGroceryAmount(raw);
   if (!s) return null;
   const fracMatch = s.match(/^(\d+)\s*\/\s*(\d+)\s*(.*)$/);
   if (fracMatch) {
@@ -666,12 +689,14 @@ function normalizeUnitForMerge(unit: string): string {
   if (/^(?:ml|毫升)$/.test(u)) return u === '毫升' ? '毫升' : 'ml';
   if (/^(?:汤匙|湯匙|大勺)$/.test(u)) return '汤匙';
   if (/^(?:茶匙|小勺)$/.test(u)) return '茶匙';
+  if (/^(?:瓣)$/.test(u)) return '瓣';
+  if (/^(?:个|個)$/.test(u)) return '个';
   return u;
 }
 
 export function combineGroceryAmounts(a?: string, b?: string): string | undefined {
-  const sa = String(a || '').trim();
-  const sb = String(b || '').trim();
+  const sa = cleanGroceryAmount(a);
+  const sb = cleanGroceryAmount(b);
   if (!sa) return sb || undefined;
   if (!sb) return sa;
   if (sa.toLowerCase() === sb.toLowerCase()) return sa;
@@ -721,6 +746,7 @@ export function mergeGroceryList(
 
   const upsert = (item: GroceryItem, isIncoming: boolean): 'added' | 'merged' => {
     const key = canonicalIngredientKey(item.name) || item.name.trim().toLowerCase();
+    const cleanedAmt = normalizeCombinedGroceryAmount(item.amount);
     const prev = byKey.get(key);
     if (!prev) {
       const displayName = /[\u4e00-\u9fff]/.test(item.name)
@@ -731,6 +757,7 @@ export function mergeGroceryList(
       byKey.set(key, {
         ...item,
         name: displayName,
+        amount: cleanedAmt,
         category:
           item.category && item.category !== 'Other'
             ? item.category
@@ -741,7 +768,7 @@ export function mergeGroceryList(
     }
     byKey.set(key, {
       ...prev,
-      amount: combineGroceryAmounts(prev.amount, item.amount),
+      amount: normalizeCombinedGroceryAmount(combineGroceryAmounts(prev.amount, cleanedAmt)),
       fromRecipeTitle: mergeRecipeSources(prev.fromRecipeTitle, item.fromRecipeTitle),
       checked: isIncoming ? false : prev.checked && item.checked,
       category:

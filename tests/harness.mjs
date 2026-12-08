@@ -273,20 +273,26 @@ await test('For You recommendations exclude asked dishes and surface recommendat
 });
 
 await test('Groceries merge duplicate garlic variants, photos reject biographies, and AI memory is wired', () => {
-  // ZH garlic variants merge into 1 row with combined amount
+  // ZH garlic variants with prep notes strip notes and sum cleanly (4瓣 + 6瓣 = 10瓣)
   const zhRes = mergeGroceryList(
     [
-      { id: '1', name: '大蒜（切末）', amount: '3瓣', category: 'Produce', checked: false, fromRecipeTitle: '台式卤肉饭' },
-      { id: '2', name: '蒜末', amount: '4瓣', category: 'Other', checked: false, fromRecipeTitle: '蒜香拍黄瓜' },
+      { id: '1', name: '大蒜（切末）', amount: '4瓣，切末（蒜香更突出）', category: 'Produce', checked: false, fromRecipeTitle: '蒜香橄榄油虾仁意面' },
+      { id: '2', name: '蒜末', amount: '6瓣，拍裂', category: 'Other', checked: false, fromRecipeTitle: '台式三杯鸡' },
     ],
     []
   );
   assert.equal(zhRes.merged.length, 1);
   assert.equal(zhRes.merged[0].name, '大蒜');
-  assert.equal(zhRes.merged[0].amount, '7瓣');
+  assert.equal(zhRes.merged[0].amount, '10瓣');
   assert.equal(zhRes.merged[0].category, 'Produce');
-  assert.ok(zhRes.merged[0].fromRecipeTitle.includes('台式卤肉饭'));
-  assert.ok(zhRes.merged[0].fromRecipeTitle.includes('蒜香拍黄瓜'));
+  assert.ok(zhRes.merged[0].fromRecipeTitle.includes('蒜香橄榄油虾仁意面'));
+  assert.ok(zhRes.merged[0].fromRecipeTitle.includes('台式三杯鸡'));
+
+  // Already-merged messy string also cleans up automatically on hydration
+  const cleanupRes = mergeGroceryList([
+    { id: '3', name: '大蒜', amount: '4瓣，切末（蒜香更突出） + 6瓣，拍裂', category: 'Produce', checked: false },
+  ]);
+  assert.equal(cleanupRes.merged[0].amount, '10瓣');
 
   // EN garlic variants merge while garlic powder stays separate
   const enRes = mergeGroceryList(

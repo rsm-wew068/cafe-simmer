@@ -1115,9 +1115,9 @@ const styles = StyleSheet.create({
   cookStepIngName: { fontSize: 13, fontWeight: '600', color: COLORS.ink },
   cookStepIngAmt: { fontSize: 13, fontWeight: '800', color: COLORS.terracotta },
   inlineAmtText: {
-    fontSize: 23,
+    fontSize: 21,
     color: COLORS.terracotta,
-    fontWeight: '900',
+    fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
   timerCard: {
