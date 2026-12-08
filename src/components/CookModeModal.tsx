@@ -1,22 +1,28 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   AppState,
+  Image,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useKeepAwake } from 'expo-keep-awake';
 import * as Haptics from 'expo-haptics';
+import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
 import { Ionicons } from '@expo/vector-icons';
-import { Language, Recipe } from '../types/recipe';
+import { CookCoachMessage, Language, Recipe, UserPreferences } from '../types/recipe';
 import { detectAllTimersFromText } from '../data/cookingGlossary';
+import { askCookCoachWithPhoto } from '../services/llmRecipeService';
 import { getT } from '../i18n/translations';
 import { COLORS, RADIUS, SPACING } from '../theme/theme';
 
@@ -33,11 +39,14 @@ if (Platform.OS !== 'web') {
 
 interface CookModeModalProps {
   recipe: Recipe | null;
+  preferences: UserPreferences;
   language: Language;
   isLiked: boolean;
   onClose: () => void;
   onMarkCooked: (recipe: Recipe) => void;
   onToggleLike: (recipe: Recipe) => void;
+  onSaveKitchenMemory?: (note: string) => void;
+  onPatchRecipeStep?: (recipe: Recipe, stepIndex: number, newInstruction: string) => void;
 }
 
 function formatTime(totalSeconds: number): string {
@@ -57,17 +66,28 @@ function KeepAwakeHelper() {
 
 export function CookModeModal({
   recipe,
+  preferences,
   language,
   isLiked,
   onClose,
   onMarkCooked,
   onToggleLike,
+  onSaveKitchenMemory,
+  onPatchRecipeStep,
 }: CookModeModalProps) {
   const t = getT(language);
   const isZh = language === 'zh';
   const [stepIdx, setStepIdx] = useState(0);
   const [showIngredients, setShowIngredients] = useState(false);
   const [finished, setFinished] = useState(false);
+
+  // Live Multimodal Photo Coach state
+  const [showCoach, setShowCoach] = useState(false);
+  const [coachMessages, setCoachMessages] = useState<CookCoachMessage[]>([]);
+  const [coachInput, setCoachInput] = useState('');
+  const [pendingPhoto, setPendingPhoto] = useState<string | null>(null);
+  const [coachLoading, setCoachLoading] = useState(false);
+  const coachScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const [timerRemaining, setTimerRemaining] = useState<number>(0);
   const [timerInitial, setTimerInitial] = useState<number>(0);
@@ -157,6 +177,10 @@ export function CookModeModal({
       setStepIdx(0);
       setFinished(false);
       setShowIngredients(false);
+      setShowCoach(false);
+      setCoachMessages([]);
+      setPendingPhoto(null);
+      setCoachInput('');
     } else {
       endTimeMsRef.current = null;
       cancelScheduledTimerNotification();
@@ -275,6 +299,115 @@ export function CookModeModal({
     setTimerRunning(false);
     cancelScheduledTimerNotification();
     onClose();
+  };
+
+  const pickCoachPhoto = async (source: 'camera' | 'library') => {
+    try {
+      if (source === 'camera') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert(
+            isZh ? '需要相机权限' : 'Camera Permission Needed',
+            isZh
+              ? '请在 iPhone 设置中允许 Meow Café 使用相机拍照。'
+              : 'Enable Camera access for Meow Café in iPhone Settings to snap dish photos.'
+          );
+          return;
+        }
+        const res = await ImagePicker.launchCameraAsync({
+          mediaTypes: ['images'],
+          quality: 0.45,
+          base64: true,
+        });
+        if (!res.canceled && res.assets?.[0]?.base64) {
+          setPendingPhoto(`data:image/jpeg;base64,${res.assets[0].base64}`);
+        }
+      } else {
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert(
+            isZh ? '需要相册权限' : 'Photos Permission Needed',
+            isZh
+              ? '请在 iPhone 设置中允许 Meow Café 访问照片。'
+              : 'Enable Photos access for Meow Café in iPhone Settings.'
+          );
+          return;
+        }
+        const res = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          quality: 0.45,
+          base64: true,
+        });
+        if (!res.canceled && res.assets?.[0]?.base64) {
+          setPendingPhoto(`data:image/jpeg;base64,${res.assets[0].base64}`);
+        }
+      }
+    } catch {
+      // ignore cancelled picker errors
+    }
+  };
+
+  const sendCoachMessage = async (overrideText?: string) => {
+    if (!recipe || coachLoading) return;
+    const text = (overrideText ?? coachInput).trim();
+    const photo = pendingPhoto || undefined;
+    if (!text && !photo) return;
+
+    const userMsg: CookCoachMessage = {
+      id: `cc-u-${Date.now()}`,
+      role: 'user',
+      text: text || (isZh ? '帮我看看现在的状态' : 'How does this look right now?'),
+      imageDataUrl: photo,
+      timestamp: Date.now(),
+    };
+    const priorHistory = coachMessages;
+    setCoachMessages((prev) => [...prev, userMsg]);
+    setCoachInput('');
+    setPendingPhoto(null);
+    setCoachLoading(true);
+    setTimeout(() => coachScrollRef.current?.scrollToEnd({ animated: true }), 80);
+
+    try {
+      const res = await askCookCoachWithPhoto(
+        recipe,
+        stepIdx,
+        text,
+        photo,
+        priorHistory,
+        preferences
+      );
+      if (res.memoryUpdate && onSaveKitchenMemory) {
+        onSaveKitchenMemory(res.memoryUpdate);
+      }
+      const botMsg: CookCoachMessage = {
+        id: `cc-a-${Date.now()}`,
+        role: 'assistant',
+        text: res.replyText,
+        status: res.status,
+        suggestedTimer: res.suggestedTimer,
+        recipeStepPatch: res.recipeStepPatch,
+        timestamp: Date.now(),
+      };
+      setCoachMessages((prev) => [...prev, botMsg]);
+    } catch (err) {
+      setCoachMessages((prev) => [
+        ...prev,
+        {
+          id: `cc-e-${Date.now()}`,
+          role: 'assistant',
+          text:
+            err instanceof Error
+              ? err.message
+              : isZh
+              ? '检查失败，请确认 OpenAI API Key 或网络后重试。'
+              : 'Could not check photo right now. Check your OpenAI API key or network.',
+          timestamp: Date.now(),
+        },
+      ]);
+    } finally {
+      setCoachLoading(false);
+      setTimeout(() => coachScrollRef.current?.scrollToEnd({ animated: true }), 120);
+    }
   };
 
   const handleNext = () => {
@@ -515,6 +648,28 @@ export function CookModeModal({
               )}
             </View>
 
+            {/* Live Multimodal Photo Coach Entry Button */}
+            <TouchableOpacity
+              style={styles.coachLaunchBtn}
+              onPress={() => setShowCoach(true)}
+              activeOpacity={0.85}
+            >
+              <View style={styles.coachLaunchLeft}>
+                <Ionicons name="camera-outline" size={20} color={COLORS.roseGold} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.coachLaunchTitle}>
+                    {isZh ? '拍照检查 / 实时救场' : 'Check My Dish · Photo Coach'}
+                  </Text>
+                  <Text style={styles.coachLaunchSub}>
+                    {isZh
+                      ? '拍张照片问问熟没熟、快烤焦怎么办，支持前后对比并一键设补救计时'
+                      : 'Snap a photo to check doneness, compare progress & auto-set rescue timers'}
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={COLORS.roseGold} />
+            </TouchableOpacity>
+
             {currentStep?.beginnerTip ? (
               <View style={styles.tipCard}>
                 <View style={styles.tipHeader}>
@@ -526,6 +681,222 @@ export function CookModeModal({
             ) : null}
           </ScrollView>
         )}
+
+        {/* Slide-up Live Multimodal Photo Coach Drawer */}
+        <Modal
+          visible={showCoach}
+          animationType="slide"
+          presentationStyle="pageSheet"
+          onRequestClose={() => setShowCoach(false)}
+        >
+          <SafeAreaView style={styles.coachSafe} edges={['top', 'bottom']}>
+            <KeyboardAvoidingView
+              style={{ flex: 1 }}
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            >
+              <View style={styles.coachTopBar}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.coachTopKicker}>
+                    {isZh
+                      ? `第 ${stepIdx + 1} / ${totalSteps} 步 · 实时拍照救场`
+                      : `STEP ${stepIdx + 1} / ${totalSteps} · LIVE PHOTO COACH`}
+                  </Text>
+                  <Text style={styles.coachTopTitle} numberOfLines={1}>
+                    {recipe.title}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setShowCoach(false)}
+                  style={styles.closeBtn}
+                >
+                  <Ionicons name="close" size={20} color={COLORS.white} />
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView
+                ref={coachScrollRef}
+                style={{ flex: 1 }}
+                contentContainerStyle={{ padding: SPACING.md, gap: 12 }}
+                keyboardShouldPersistTaps="handled"
+              >
+                {coachMessages.length === 0 ? (
+                  <View style={styles.coachWelcomeBox}>
+                    <Ionicons name="camera" size={26} color={COLORS.roseGold} />
+                    <Text style={styles.coachWelcomeTitle}>
+                      {isZh
+                        ? '拍张菜品照片或说说遇到的问题'
+                        : 'Snap your dish or describe what looks off'}
+                    </Text>
+                    <Text style={styles.coachWelcomeSub}>
+                      {isZh
+                        ? 'AI 厨师知道你正在做这道菜的哪一步，可连续发前后两张图对比，并记住你的厨具温度限制。'
+                        : 'Meow Café already knows this exact recipe & step. Send before/after photos to compare progress and set instant rescue timers.'}
+                    </Text>
+                    <View style={styles.coachQuickRow}>
+                      {(isZh
+                        ? ['这没熟对吧？', '表面快烤焦了怎么办', '300°F 是最低温了']
+                        : ['Is this cooked through?', 'Top is browning too fast', '300°F is my lowest temp']
+                      ).map((chip) => (
+                        <TouchableOpacity
+                          key={chip}
+                          style={styles.coachQuickChip}
+                          onPress={() => sendCoachMessage(chip)}
+                        >
+                          <Text style={styles.coachQuickChipText}>{chip}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
+                ) : null}
+
+                {coachMessages.map((msg) => {
+                  const isUser = msg.role === 'user';
+                  const statusLabel =
+                    msg.status === 'looks_ready'
+                      ? isZh
+                        ? '状态良好 · 可以进入下一步'
+                        : 'LOOKS READY'
+                      : msg.status === 'needs_more_time'
+                      ? isZh
+                        ? '需要继续加热'
+                        : 'NEEDS MORE TIME'
+                      : msg.status === 'adjust_now'
+                      ? isZh
+                        ? '建议立即调整'
+                        : 'ADJUST NOW'
+                      : null;
+
+                  return (
+                    <View
+                      key={msg.id}
+                      style={[
+                        styles.coachBubble,
+                        isUser ? styles.coachBubbleUser : styles.coachBubbleBot,
+                      ]}
+                    >
+                      {msg.imageDataUrl ? (
+                        <Image
+                          source={{ uri: msg.imageDataUrl }}
+                          style={styles.coachThumb}
+                          resizeMode="cover"
+                        />
+                      ) : null}
+                      {!isUser && statusLabel ? (
+                        <View
+                          style={[
+                            styles.coachStatusPill,
+                            msg.status === 'looks_ready' && {
+                              backgroundColor: 'rgba(92, 138, 102, 0.28)',
+                            },
+                          ]}
+                        >
+                          <Text style={styles.coachStatusText}>{statusLabel}</Text>
+                        </View>
+                      ) : null}
+                      <Text style={styles.coachBubbleText}>{msg.text}</Text>
+
+                      {!isUser && msg.suggestedTimer ? (
+                        <TouchableOpacity
+                          style={styles.rescueTimerBtn}
+                          onPress={() => {
+                            startQuickTimer(
+                              msg.suggestedTimer!.seconds,
+                              msg.suggestedTimer!.label,
+                              true
+                            );
+                            setShowCoach(false);
+                          }}
+                        >
+                          <Ionicons name="timer-outline" size={16} color={COLORS.white} />
+                          <Text style={styles.rescueTimerBtnText}>
+                            {isZh
+                              ? `一键开始 ${formatTime(msg.suggestedTimer.seconds)} · ${msg.suggestedTimer.label}`
+                              : `Start ${formatTime(msg.suggestedTimer.seconds)} · ${msg.suggestedTimer.label}`}
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
+
+                      {!isUser && msg.recipeStepPatch && onPatchRecipeStep ? (
+                        <TouchableOpacity
+                          style={styles.patchStepBtn}
+                          onPress={() =>
+                            onPatchRecipeStep(recipe, stepIdx, msg.recipeStepPatch!)
+                          }
+                        >
+                          <Ionicons name="bookmark-outline" size={14} color={COLORS.roseGold} />
+                          <Text style={styles.patchStepBtnText}>
+                            {isZh ? '将这个补救方法保存到本步' : 'Save calibration fix to this step'}
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  );
+                })}
+
+                {coachLoading ? (
+                  <View style={[styles.coachBubble, styles.coachBubbleBot, { flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
+                    <ActivityIndicator size="small" color={COLORS.roseGold} />
+                    <Text style={styles.coachBubbleText}>
+                      {isZh ? '正在分析照片与食谱状态…' : 'Inspecting your dish & recipe…'}
+                    </Text>
+                  </View>
+                ) : null}
+              </ScrollView>
+
+              {pendingPhoto ? (
+                <View style={styles.pendingPhotoRow}>
+                  <Image
+                    source={{ uri: pendingPhoto }}
+                    style={styles.pendingPhotoThumb}
+                    resizeMode="cover"
+                  />
+                  <Text style={styles.pendingPhotoLabel}>
+                    {isZh ? '已附照片，可直接发送或补充说明' : 'Photo attached — add a note or tap Send'}
+                  </Text>
+                  <TouchableOpacity onPress={() => setPendingPhoto(null)}>
+                    <Ionicons name="close-circle" size={20} color="#D2C2B0" />
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+
+              <View style={styles.coachComposer}>
+                <TouchableOpacity
+                  style={styles.mediaIconBtn}
+                  onPress={() => pickCoachPhoto('camera')}
+                >
+                  <Ionicons name="camera-outline" size={20} color={COLORS.white} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.mediaIconBtn}
+                  onPress={() => pickCoachPhoto('library')}
+                >
+                  <Ionicons name="images-outline" size={20} color={COLORS.white} />
+                </TouchableOpacity>
+                <TextInput
+                  style={styles.coachInput}
+                  placeholder={
+                    isZh ? '问问熟没熟，或说明厨具限制…' : 'Ask if done, or note an oven/air-fryer limit…'
+                  }
+                  placeholderTextColor="#9E8F84"
+                  value={coachInput}
+                  onChangeText={setCoachInput}
+                  onSubmitEditing={() => sendCoachMessage()}
+                  returnKeyType="send"
+                />
+                <TouchableOpacity
+                  style={[
+                    styles.coachSendBtn,
+                    (!coachInput.trim() && !pendingPhoto) && { opacity: 0.4 },
+                  ]}
+                  onPress={() => sendCoachMessage()}
+                  disabled={coachLoading || (!coachInput.trim() && !pendingPhoto)}
+                >
+                  <Ionicons name="arrow-up" size={18} color={COLORS.white} />
+                </TouchableOpacity>
+              </View>
+            </KeyboardAvoidingView>
+          </SafeAreaView>
+        </Modal>
 
         {!finished ? (
           <View style={styles.navFooter}>
@@ -687,4 +1058,140 @@ const styles = StyleSheet.create({
   celebrateSub: { fontSize: 16, color: '#C8D3CB', textAlign: 'center', lineHeight: 23, marginBottom: SPACING.xl },
   doneBtn: { backgroundColor: COLORS.basil, paddingHorizontal: 28, paddingVertical: 15, borderRadius: RADIUS.pill },
   doneBtnText: { color: COLORS.white, fontSize: 16, fontWeight: '800' },
+  coachLaunchBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#2B221D',
+    borderWidth: 1,
+    borderColor: 'rgba(197, 160, 89, 0.45)',
+    borderRadius: RADIUS.lg,
+    padding: SPACING.md,
+    marginBottom: SPACING.md,
+    gap: 10,
+  },
+  coachLaunchLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  coachLaunchTitle: { fontSize: 14, fontWeight: '800', color: '#F6F3EC', marginBottom: 2 },
+  coachLaunchSub: { fontSize: 12, color: '#C8BBAE', lineHeight: 17 },
+  coachSafe: { flex: 1, backgroundColor: '#1E1714' },
+  coachTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(246,239,230,0.14)',
+    gap: 10,
+  },
+  coachTopKicker: { fontSize: 10, fontWeight: '800', letterSpacing: 1, color: COLORS.roseGold },
+  coachTopTitle: { fontSize: 16, fontWeight: '800', color: COLORS.white, marginTop: 2 },
+  coachWelcomeBox: {
+    backgroundColor: '#2B221D',
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    borderColor: '#473930',
+    padding: SPACING.lg,
+    alignItems: 'center',
+    gap: 8,
+  },
+  coachWelcomeTitle: { fontSize: 15, fontWeight: '800', color: COLORS.white, textAlign: 'center' },
+  coachWelcomeSub: { fontSize: 13, color: '#C8BBAE', textAlign: 'center', lineHeight: 19 },
+  coachQuickRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 6 },
+  coachQuickChip: {
+    backgroundColor: 'rgba(250,247,242,0.12)',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: RADIUS.pill,
+  },
+  coachQuickChipText: { fontSize: 12, fontWeight: '700', color: '#F6F3EC' },
+  coachBubble: { borderRadius: RADIUS.lg, padding: 13, maxWidth: '90%', gap: 8 },
+  coachBubbleUser: { alignSelf: 'flex-end', backgroundColor: COLORS.terracotta },
+  coachBubbleBot: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#2B221D',
+    borderWidth: 1,
+    borderColor: '#473930',
+  },
+  coachBubbleText: { fontSize: 14, color: '#F8F4EC', lineHeight: 21 },
+  coachThumb: { width: 210, height: 155, borderRadius: RADIUS.md, backgroundColor: '#120D0B' },
+  coachStatusPill: {
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(197, 160, 89, 0.24)',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+  },
+  coachStatusText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.7, color: COLORS.roseGold },
+  rescueTimerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: COLORS.terracotta,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    borderRadius: RADIUS.pill,
+    alignSelf: 'flex-start',
+  },
+  rescueTimerBtnText: { fontSize: 13, fontWeight: '800', color: COLORS.white },
+  patchStepBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(197, 160, 89, 0.5)',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: RADIUS.pill,
+    alignSelf: 'flex-start',
+  },
+  patchStepBtnText: { fontSize: 12, fontWeight: '700', color: COLORS.roseGold },
+  pendingPhotoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 8,
+    backgroundColor: '#2B221D',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(246,239,230,0.12)',
+  },
+  pendingPhotoThumb: { width: 42, height: 42, borderRadius: RADIUS.sm },
+  pendingPhotoLabel: { flex: 1, fontSize: 12, color: '#D2C2B0' },
+  coachComposer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: SPACING.sm,
+    paddingHorizontal: SPACING.md,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(246,239,230,0.14)',
+    backgroundColor: '#1E1714',
+  },
+  mediaIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(250,247,242,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  coachInput: {
+    flex: 1,
+    backgroundColor: '#2B221D',
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: COLORS.white,
+    borderWidth: 1,
+    borderColor: '#473930',
+  },
+  coachSendBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: COLORS.terracotta,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

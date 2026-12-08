@@ -1,5 +1,6 @@
 import {
   ChatMessage,
+  CookCoachMessage,
   Difficulty,
   LearnedTasteProfile,
   MealType,
@@ -926,5 +927,178 @@ Keep all IDs and JSON structure identical. Return ONLY valid JSON.`;
       typeof rawResult.tasteNotes === 'string'
         ? rawResult.tasteNotes
         : content.tasteNotes,
+  };
+}
+
+export interface CookCoachResponse {
+  replyText: string;
+  status: 'needs_more_time' | 'adjust_now' | 'looks_ready';
+  suggestedTimer?: { seconds: number; label: string };
+  memoryUpdate?: string;
+  recipeStepPatch?: string;
+}
+
+/**
+ * Live Multimodal Cook Mode Photo Coach:
+ * Sends dish photo(s) + exact recipe + current step + Kitchen Memory to /api/cook-coach
+ * (System 1 visual Decisions API + System 2 vision rescue), with direct OpenAI fallback.
+ */
+export async function askCookCoachWithPhoto(
+  recipe: Recipe,
+  stepIndex: number,
+  message: string,
+  imageDataUrl: string | undefined,
+  history: CookCoachMessage[],
+  prefs: UserPreferences
+): Promise<CookCoachResponse> {
+  const isZh = prefs.language === 'zh';
+  const openaiApiKey = prefs.openaiApiKey?.trim();
+  if (!openaiApiKey) {
+    throw new Error(
+      isZh
+        ? '请先在「问厨师」连接你的 OpenAI API Key (sk-...)。'
+        : 'Connect your OpenAI API key (sk-...) in Ask first to use Photo Coach.'
+    );
+  }
+  assertWithinSpendingLimit(prefs);
+
+  if (prefs.backendUrl?.trim()) {
+    try {
+      const base = prefs.backendUrl.trim().replace(/\/+$/, '');
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 50000);
+      try {
+        const res = await fetch(`${base}/api/cook-coach`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            recipe,
+            stepIndex,
+            message,
+            imageDataUrl: imageDataUrl || '',
+            history: history.slice(-6).map((m) => ({
+              role: m.role,
+              text: m.text,
+              imageDataUrl: m.imageDataUrl,
+            })),
+            preferences: prefs,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as CookCoachResponse & { estimatedCostUsd?: number };
+          recordSpend(data.estimatedCostUsd);
+          return data;
+        }
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        if (res.status >= 400 && res.status < 500) {
+          throw new Error(errBody.error || `OpenAI API error (${res.status})`);
+        }
+      } finally {
+        clearTimeout(timeout);
+      }
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        /401|402|403|api key|key|unauthorized|billing limit|消费上限/i.test(err.message)
+      ) {
+        throw err;
+      }
+    }
+  }
+
+  // Direct OpenAI Responses API multimodal fallback
+  const currentStep = recipe.steps[stepIndex]?.instruction || '';
+  const hasAnyPhoto = Boolean(imageDataUrl || history.some((m) => m.imageDataUrl));
+  const model = hasAnyPhoto ? 'gpt-6.1-terra' : prefs.openaiModel || DEFAULT_OPENAI_MODEL;
+  const inputPayload: Array<Record<string, unknown>> = history.slice(-6).map((m) =>
+    m.role === 'user' && m.imageDataUrl
+      ? {
+          role: 'user',
+          content: [
+            { type: 'input_text', text: m.text || 'Dish photo' },
+            { type: 'input_image', image_url: m.imageDataUrl },
+          ],
+        }
+      : { role: m.role === 'assistant' ? 'assistant' : 'user', content: m.text }
+  );
+  const userText =
+    message.trim() ||
+    (isZh ? '帮我看看这道菜现在的状态怎么样？' : 'Check how my dish looks right now.');
+  inputPayload.push(
+    imageDataUrl
+      ? {
+          role: 'user',
+          content: [
+            { type: 'input_text', text: `${userText}\n\n(Respond in valid JSON.)` },
+            { type: 'input_image', image_url: imageDataUrl },
+          ],
+        }
+      : { role: 'user', content: `${userText}\n\n(Respond in valid JSON.)` }
+  );
+
+  const res = await fetch(OPENAI_RESPONSES_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${openaiApiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      instructions: `You are Meow Café's live multimodal Cook Mode Coach in ${
+        isZh ? 'Simplified Chinese (简体中文)' : 'English'
+      }. Recipe: ${recipe.title}. Current step (${stepIndex + 1}/${
+        recipe.steps.length
+      }): ${currentStep}. Kitchen Memory: ${
+        prefs.tasteNotes || '(Empty)'
+      }. Compare against earlier photos if present, respect equipment limits, and return STRICT JSON: {"replyText":"...","status":"needs_more_time"|"adjust_now"|"looks_ready","suggestedTimer":null or {"seconds":300,"label":"..."},"memoryUpdate":null,"recipeStepPatch":null}`,
+      input: inputPayload,
+      reasoning: { effort: 'low' },
+      text: { format: { type: 'json_object' } },
+      max_output_tokens: 2048,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as OpenAiResponsesApiResult;
+  if (!res.ok) {
+    const errMsg =
+      typeof data.error === 'string'
+        ? data.error
+        : data.error?.message || `OpenAI API error (${res.status})`;
+    throw new Error(errMsg);
+  }
+  recordSpend(estimateOpenAiCostUsd(data.usage, model));
+  const rawText = extractOpenAiText(data);
+  const parsed = parseJsonObjectFromText(rawText) || {};
+  const replyText = String(parsed.replyText || rawText || '').replace(/\*\*/g, '').trim();
+  const rawTimer = parsed.suggestedTimer as { seconds?: number; label?: string } | undefined;
+  let suggestedTimer =
+    rawTimer && Number(rawTimer.seconds) >= 5
+      ? {
+          seconds: Math.round(Number(rawTimer.seconds)),
+          label: String(rawTimer.label || (isZh ? '补救计时' : 'Rescue Timer')),
+        }
+      : undefined;
+  if (!suggestedTimer && replyText) {
+    const autoT = detectTimerFromText(replyText);
+    if (autoT) suggestedTimer = { seconds: autoT.timerSeconds, label: autoT.timerLabel };
+  }
+  const status =
+    parsed.status === 'looks_ready' ||
+    parsed.status === 'adjust_now' ||
+    parsed.status === 'needs_more_time'
+      ? (parsed.status as CookCoachResponse['status'])
+      : 'adjust_now';
+  return {
+    replyText,
+    status,
+    suggestedTimer,
+    memoryUpdate:
+      typeof parsed.memoryUpdate === 'string' && parsed.memoryUpdate.trim().length > 2
+        ? parsed.memoryUpdate.trim()
+        : undefined,
+    recipeStepPatch:
+      typeof parsed.recipeStepPatch === 'string' && parsed.recipeStepPatch.trim().length > 8
+        ? parsed.recipeStepPatch.trim()
+        : undefined,
   };
 }

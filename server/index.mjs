@@ -195,21 +195,39 @@ async function resolveRealFoodImageUrl(query) {
 function toOpenAiInput(messages) {
   const mapped = [];
   for (const m of messages || []) {
+    const role = m.role === 'assistant' || m.role === 'model' ? 'assistant' : 'user';
+    if (Array.isArray(m?.content)) {
+      const parts = m.content.filter(Boolean);
+      if (parts.length > 0) mapped.push({ role, content: parts });
+      continue;
+    }
     const text = String(m?.content || '').trim();
     if (!text) continue;
-    const role = m.role === 'assistant' || m.role === 'model' ? 'assistant' : 'user';
     mapped.push({ role, content: text });
   }
   if (mapped.length === 0) {
     return [{ role: 'user', content: 'Hello (respond in JSON).' }];
   }
-  const hasJsonWord = mapped.some((m) => /\bjson\b/i.test(m.content));
+  const hasJsonWord = mapped.some((m) => {
+    if (typeof m.content === 'string') return /\bjson\b/i.test(m.content);
+    if (Array.isArray(m.content)) {
+      return m.content.some((p) => typeof p?.text === 'string' && /\bjson\b/i.test(p.text));
+    }
+    return false;
+  });
   if (!hasJsonWord) {
     const last = mapped[mapped.length - 1];
-    mapped[mapped.length - 1] = {
-      ...last,
-      content: `${last.content}\n\n(Respond in valid JSON.)`,
-    };
+    if (typeof last.content === 'string') {
+      mapped[mapped.length - 1] = {
+        ...last,
+        content: `${last.content}\n\n(Respond in valid JSON.)`,
+      };
+    } else if (Array.isArray(last.content)) {
+      mapped[mapped.length - 1] = {
+        ...last,
+        content: [...last.content, { type: 'input_text', text: '(Respond in valid JSON.)' }],
+      };
+    }
   }
   return mapped;
 }
@@ -382,6 +400,242 @@ async function callOpenAi(
     }
     throw err;
   }
+}
+
+/**
+ * System 1 Bounded Decision Model via OpenAI Decisions API (POST /v1/decisions on gpt-6-luna).
+ * Zero output tokens, ~150ms single forward pass, calibrated probabilities.
+ * Returns null gracefully if Decisions API is unavailable on the caller's key/tier.
+ */
+async function callOpenAiDecisions(input, questions, overrideApiKey) {
+  const apiKey = String(overrideApiKey || OPENAI_API_KEY || '').trim();
+  if (!apiKey) return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch('https://api.openai.com/v1/decisions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: 'gpt-6-luna',
+        input,
+        questions,
+      }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (!data || !Array.isArray(data.answers)) return null;
+    const answersByName = {};
+    for (const ans of data.answers) {
+      if (!ans?.name) continue;
+      answersByName[ans.name] = {
+        probability: typeof ans.probability === 'number' ? ans.probability : undefined,
+        choice: ans.choice || ans.selected_choice || undefined,
+        confidence: ans.confidence,
+      };
+    }
+    const inputTokens = Number(data?.usage?.input_tokens || data?.usage?.prompt_tokens || 0);
+    const estimatedCostUsd = (inputTokens / 1_000_000) * 0.1;
+    return { answers: answersByName, estimatedCostUsd };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/**
+ * Food-Science Decision Harness:
+ * Evaluates a drafted recipe or edit with System 1 (POST /v1/decisions on gpt-6-luna).
+ * Only triggers a targeted System 2 repair/pushback when probabilities cross risk thresholds.
+ */
+async function verifyAndMaybeRepairRecipe(userQuery, replyText, recipe, prefs = {}) {
+  if (!recipe) {
+    return { replyText, recipe: null, extraCostUsd: 0 };
+  }
+  const isZh = prefs.language === 'zh';
+  const evidence = JSON.stringify({
+    userRequest: userQuery,
+    kitchenAndTasteMemory: prefs.tasteNotes || '',
+    avoidIngredients: prefs.avoidIngredients || [],
+    assistantReply: replyText,
+    draftRecipe: {
+      title: recipe.title,
+      mealType: recipe.mealType,
+      ingredients: recipe.ingredients,
+      steps: (recipe.steps || []).map((s) => s.instruction),
+    },
+  });
+
+  const decision = await callOpenAiDecisions(
+    evidence,
+    [
+      {
+        type: 'predicate',
+        name: 'chemistry_valid',
+        instructions:
+          'Are all ingredient substitutions, fat/water ratios, binders, and leaveners chemically sound so this recipe will actually turn out properly in real life?',
+      },
+      {
+        type: 'predicate',
+        name: 'equipment_safe',
+        instructions:
+          'Are the temperatures, timings, and techniques safe and realistic for the user appliance and constraints (e.g., preventing air fryer top-scorching with raw center, respecting minimum temperature limits)?',
+      },
+      {
+        type: 'predicate',
+        name: 'sycophantic_swap',
+        instructions:
+          'Did the assistant blindly agree to an impossible or poorly compensated swap (e.g., 1:1 milk replacing heavy cream in cheesecake/whipped cream, or removing eggs/leaveners without real functional compensation)?',
+      },
+      {
+        type: 'predicate',
+        name: 'missing_doneness_cue',
+        instructions:
+          'For a baked or cooked dish, is the recipe missing a clear physical doneness test (chopstick/toothpick probe, jiggle, texture, or color cue)?',
+      },
+      {
+        type: 'choice',
+        name: 'verdict',
+        instructions: 'Select the overall culinary verification action for this draft recipe.',
+        choices: [
+          { value: 'pass', description: 'Chemically sound, equipment-safe, and ready to cook.' },
+          {
+            value: 'revise',
+            description: 'Fixable issues in ratios, swap compensation, temperature/foil staging, or doneness cues.',
+          },
+          {
+            value: 'reject_swap',
+            description: 'Requested swap is physically impossible (e.g., whipping plain milk); must push back honestly.',
+          },
+        ],
+      },
+    ],
+    prefs.openaiApiKey
+  );
+
+  if (!decision) {
+    return { replyText, recipe, extraCostUsd: 0 };
+  }
+
+  let extraCostUsd = decision.estimatedCostUsd || 0;
+  const chemProb = decision.answers.chemistry_valid?.probability ?? 1;
+  const equipProb = decision.answers.equipment_safe?.probability ?? 1;
+  const sycoProb = decision.answers.sycophantic_swap?.probability ?? 0;
+  const noCueProb = decision.answers.missing_doneness_cue?.probability ?? 0;
+  const choice = decision.answers.verdict?.choice || 'pass';
+
+  const shouldReject =
+    choice === 'reject_swap' || (sycoProb >= 0.78 && chemProb <= 0.38);
+  const shouldRevise =
+    !shouldReject &&
+    (choice === 'revise' ||
+      chemProb < 0.72 ||
+      equipProb < 0.72 ||
+      sycoProb >= 0.5 ||
+      noCueProb >= 0.7);
+
+  if (!shouldReject && !shouldRevise) {
+    return {
+      replyText,
+      recipe: {
+        ...recipe,
+        verification: {
+          verdict: 'pass',
+          chemistryProb: Number(chemProb.toFixed(2)),
+          equipmentProb: Number(equipProb.toFixed(2)),
+        },
+      },
+      extraCostUsd,
+    };
+  }
+
+  // Targeted System 2 repair / honest pushback (only runs when System 1 flags a real risk!)
+  const flags = [];
+  if (chemProb < 0.72) flags.push(`chemistry_valid=${chemProb.toFixed(2)} (ingredient ratios/swap chemistry risky)`);
+  if (equipProb < 0.72) flags.push(`equipment_safe=${equipProb.toFixed(2)} (appliance temp/time/scorching risk)`);
+  if (sycoProb >= 0.5) flags.push(`sycophantic_swap=${sycoProb.toFixed(2)} (do not blindly say yes to bad swaps)`);
+  if (noCueProb >= 0.7) flags.push(`missing_doneness_cue=${noCueProb.toFixed(2)} (add clear physical doneness check)`);
+
+  const repairInstruction = `You are a strict, honest Food-Science Verifier fixing a draft recipe in ${
+    isZh ? 'Simplified Chinese (简体中文)' : 'English'
+  }.
+A System-1 Food-Science Decision Harness flagged this draft:
+Verdict: ${shouldReject ? 'reject_swap' : 'revise'}
+Flags: ${flags.join('; ') || 'Needs culinary verification'}
+
+User's original request: ${userQuery}
+Kitchen / Taste Memory: ${prefs.tasteNotes || '(Empty)'}
+Draft reply: ${replyText}
+Draft recipe: ${JSON.stringify({
+    title: recipe.title,
+    cuisine: recipe.cuisine,
+    mealType: recipe.mealType,
+    prepMinutes: recipe.prepMinutes,
+    cookMinutes: recipe.cookMinutes,
+    servings: recipe.servings,
+    ingredients: recipe.ingredients,
+    steps: recipe.steps,
+  })}
+
+Rules:
+- NEVER be sycophantic. If a swap is physically impossible (e.g., whipping plain milk into stiff peaks), set "shouldReject": true, "recipe": null, explain clearly why in "replyText", and suggest 2 dishes that actually work with what the user has.
+- If fixable, set "shouldReject": false, fix the exact ingredient ratios/compensations (e.g., reducing liquid + adding starch/butter/yogurt when milk replaces cream), fix appliance staging (e.g., air fryer lower temp or foil tenting halfway + respecting any saved appliance min temp), and include a clear physical doneness test.
+- Include a concise 1-sentence "verificationNote" summarizing what was adjusted or why it works.
+
+Return STRICT valid JSON only (no ** asterisks):
+{"shouldReject":false,"replyText":"...","verificationNote":"1 concise sentence","recipe":null or {"title":"...","subtitle":"...","cuisine":"...","mealType":"...","difficulty":"Beginner","prepMinutes":10,"cookMinutes":15,"servings":2,"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"...","timerSeconds":60,"timerLabel":"..."}]}}`;
+
+  try {
+    const repairRes = await callOpenAi(
+      repairInstruction,
+      [{ role: 'user', content: 'Verify and repair this recipe honestly in valid JSON.' }],
+      prefs.openaiApiKey,
+      prefs.openaiModel,
+      { maxTokens: 4096, reasoningEffort: 'low', useWebSearch: true }
+    );
+    extraCostUsd += repairRes.estimatedCostUsd || 0;
+    const repaired = parseJsonObject(repairRes.text);
+    if (!repaired) {
+      return { replyText, recipe, extraCostUsd };
+    }
+    if (repaired.shouldReject) {
+      return {
+        replyText: String(repaired.replyText || replyText).replace(/\*\*/g, '').trim(),
+        recipe: null,
+        extraCostUsd,
+      };
+    }
+    if (repaired.recipe) {
+      const normalized = await normalizeRecipeWithPhoto(
+        repaired.recipe,
+        'ai-web',
+        undefined,
+        recipe
+      );
+      normalized.verification = {
+        verdict: 'revised',
+        note:
+          typeof repaired.verificationNote === 'string' && repaired.verificationNote.trim()
+            ? repaired.verificationNote.trim()
+            : undefined,
+        chemistryProb: Number(chemProb.toFixed(2)),
+        equipmentProb: Number(equipProb.toFixed(2)),
+      };
+      return {
+        replyText: String(repaired.replyText || replyText).replace(/\*\*/g, '').trim(),
+        recipe: normalized,
+        extraCostUsd,
+      };
+    }
+  } catch {
+    // keep original draft if repair fails
+  }
+  return { replyText, recipe, extraCostUsd };
 }
 
 function detectStepTimer(instruction) {
@@ -577,6 +831,7 @@ export async function handleApiRequest(req, res) {
       const systemInstruction = `You are Meow Café's personal cooking agent with persistent Taste Memory for a beginner cook.
 ${langRule}
 Use web search whenever helpful to verify authentic proportions, baking temperatures, or trending café drinks.
+FOOD-SCIENCE HONESTY RULE: Never blindly say "yes" to an ingredient swap or equipment change unless it actually works chemically and thermally (e.g., milk vs. heavy cream fat/water ratio, air fryer top-heat scorching, minimum appliance temp). Push back honestly if impossible, or include real compensations + a physical doneness cue.
 FLEXIBLE RECIPE & LIKED/SAVED FAVORITES RULE:
 - Below are the ONLY recipes the user has already Liked or Saved to their Cookbook (their kept recipes): ${favoriteRecipesSummary}
 - ONLY when the user asks for a dish that matches one of their Liked or Saved recipes AND they are NOT asking for a tweak, change, or different style: set "matchedFavoriteRecipeId" to that exact recipe's "id" (and set "recipe": null) so the app shows their exact kept recipe without duplicating or altering it.
@@ -667,30 +922,44 @@ Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText)
             query
           )
       );
-      const recipes = matchedFavorite
-        ? [matchedFavorite]
-        : parsed.recipe
-        ? [
-            await normalizeRecipeWithPhoto(
-              parsed.recipe,
-              'ai-web',
-              webHits[0],
-              isEditingLast ? lastRecipe : undefined
-            ),
-          ]
-        : [];
+      let finalReplyText = String(parsed.replyText || '').replace(/\*\*/g, '').trim();
+      let totalCostUsd = estimatedCostUsd || 0;
+      let recipes = [];
+
+      if (matchedFavorite) {
+        recipes = [matchedFavorite];
+      } else if (parsed.recipe) {
+        const draftRecipe = await normalizeRecipeWithPhoto(
+          parsed.recipe,
+          'ai-web',
+          webHits[0],
+          isEditingLast ? lastRecipe : undefined
+        );
+        const verified = await verifyAndMaybeRepairRecipe(
+          query,
+          finalReplyText,
+          draftRecipe,
+          prefs
+        );
+        finalReplyText = verified.replyText;
+        totalCostUsd += verified.extraCostUsd || 0;
+        if (verified.recipe) {
+          recipes = [verified.recipe];
+        }
+      }
+
       const memoryUpdate =
         typeof parsed.memoryUpdate === 'string' && parsed.memoryUpdate.trim().length > 2
           ? parsed.memoryUpdate.trim()
           : undefined;
 
       return sendJson(res, 200, {
-        replyText: String(parsed.replyText || '').replace(/\*\*/g, '').trim(),
+        replyText: finalReplyText,
         recipes,
         webHits: matchedFavorite ? [] : webHits,
         suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions.slice(0, 3) : [],
         memoryUpdate,
-        estimatedCostUsd,
+        estimatedCostUsd: totalCostUsd,
       });
     }
 
@@ -802,33 +1071,225 @@ Current recipe: ${JSON.stringify({
         ingredients: recipe.ingredients,
         steps: recipe.steps.map((s) => s.instruction),
       })}
-Answer any substitution ratio clearly (e.g. honey for sugar = 3/4 ratio) and update the ingredients and steps accordingly.
-If the user reveals a lasting preference or favorite swap (e.g. "prefers oat milk", "less sweet"), include a concise 1-line "memoryUpdate"; otherwise null.
+Answer any substitution ratio honestly based on real food chemistry (never blindly say yes if a swap won't work — explain why or add real compensations like starch/butter/foil tenting) and update the ingredients and steps accordingly.
+If the user reveals a lasting preference, equipment limit (e.g. "air fryer min temp 300F"), or favorite swap, include a concise 1-line "memoryUpdate"; otherwise null.
 Return STRICT valid JSON only (no ** asterisks):
 {"replyText":"...","memoryUpdate":null,"shouldUpdate":true,"recipe":{"title":"...","servings":2,"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"..."}]}}`;
 
-      const { text, estimatedCostUsd } = await callOpenAi(
+      const { text, webHits, estimatedCostUsd } = await callOpenAi(
         systemInstruction,
         [{ role: 'user', content: String(message) }],
         preferences.openaiApiKey,
         preferences.openaiModel,
-        { maxTokens: 4096, reasoningEffort: 'low', useWebSearch: false }
+        { maxTokens: 4096, reasoningEffort: 'low', useWebSearch: true }
       );
       const parsed = parseJsonObject(text);
       const shouldUpdate = Boolean(parsed?.shouldUpdate && parsed?.recipe);
+      let finalReply = String(parsed?.replyText || text).replace(/\*\*/g, '').trim();
+      let totalCostUsd = estimatedCostUsd || 0;
+      let updatedRecipe = shouldUpdate
+        ? await normalizeRecipeWithPhoto(parsed.recipe, 'ai-edit', webHits[0], recipe)
+        : undefined;
+
+      if (updatedRecipe) {
+        const verified = await verifyAndMaybeRepairRecipe(
+          `${message} (editing ${recipe.title})`,
+          finalReply,
+          updatedRecipe,
+          preferences
+        );
+        finalReply = verified.replyText;
+        updatedRecipe = verified.recipe || undefined;
+        totalCostUsd += verified.extraCostUsd || 0;
+      }
+
       const memoryUpdate =
         typeof parsed?.memoryUpdate === 'string' && parsed.memoryUpdate.trim().length > 2
           ? parsed.memoryUpdate.trim()
           : undefined;
       return sendJson(res, 200, {
-        replyText: String(parsed?.replyText || text).replace(/\*\*/g, '').trim(),
-        wasEdited: shouldUpdate,
-        updatedRecipe: shouldUpdate
-          ? await normalizeRecipeWithPhoto(parsed.recipe, 'ai-edit', undefined, recipe)
-          : undefined,
-        webHits: [],
+        replyText: finalReply,
+        wasEdited: Boolean(updatedRecipe),
+        updatedRecipe,
+        webHits: webHits || [],
         memoryUpdate,
-        estimatedCostUsd,
+        estimatedCostUsd: totalCostUsd,
+      });
+    }
+
+    // 3b. Live Multimodal Cook Mode Photo Coach (System 1 Visual Decisions + System 2 Vision Rescue)
+    if (req.method === 'POST' && parsedUrl.pathname === '/api/cook-coach') {
+      const body = await readBody(req);
+      const {
+        recipe,
+        stepIndex = 0,
+        message = '',
+        imageDataUrl = '',
+        history = [],
+        preferences = {},
+      } = body;
+      const isZh = preferences.language === 'zh';
+      if (!recipe) return sendJson(res, 400, { error: 'Missing recipe' });
+      assertServerWithinBudget(preferences);
+
+      const currentStep = recipe.steps?.[stepIndex]?.instruction || '';
+      const hasAnyPhoto = Boolean(
+        imageDataUrl || history.some((m) => m && typeof m.imageDataUrl === 'string' && m.imageDataUrl)
+      );
+
+      let totalCostUsd = 0;
+      let visualDecisionSummary = '';
+
+      // System 1 Visual Decision Check via Decisions API (gpt-6-luna, ~150ms, zero output tokens)
+      if (imageDataUrl) {
+        const visualInput = [
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'input_text',
+                text: `Recipe: ${recipe.title}. Current step: ${currentStep}. User says: ${message || 'Check my dish photo'}.`,
+              },
+              { type: 'input_image', image_url: imageDataUrl },
+            ],
+          },
+        ];
+        const visDec = await callOpenAiDecisions(
+          visualInput,
+          [
+            {
+              type: 'predicate',
+              name: 'is_undercooked',
+              instructions: 'Does the food or probe (chopstick/toothpick/center) look undercooked or raw?',
+            },
+            {
+              type: 'predicate',
+              name: 'surface_overbrowned',
+              instructions: 'Is the top or outer surface already very dark brown or at risk of scorching if cooked uncovered?',
+            },
+            {
+              type: 'choice',
+              name: 'stage_verdict',
+              instructions: 'What is the immediate cooking status?',
+              choices: [
+                { value: 'needs_more_time', description: 'Needs additional cooking time' },
+                { value: 'adjust_now', description: 'Needs immediate technique adjustment (foil, lower temp, stir, etc.)' },
+                { value: 'looks_ready', description: 'Looks properly cooked/ready for next step' },
+              ],
+            },
+          ],
+          preferences.openaiApiKey
+        );
+        if (visDec) {
+          totalCostUsd += visDec.estimatedCostUsd || 0;
+          const under = visDec.answers.is_undercooked?.probability;
+          const brown = visDec.answers.surface_overbrowned?.probability;
+          const stage = visDec.answers.stage_verdict?.choice;
+          visualDecisionSummary = `\nSystem-1 Visual Decision Signals: stage=${stage || 'unknown'}, is_undercooked=${
+            under !== undefined ? under.toFixed(2) : 'n/a'
+          }, surface_overbrowned=${brown !== undefined ? brown.toFixed(2) : 'n/a'}.`;
+        }
+      }
+
+      const coachInstruction = `You are Meow Café's live multimodal Cook Mode Coach helping a home cook mid-recipe in ${
+        isZh ? 'Simplified Chinese (简体中文)' : 'English'
+      }.
+Exact recipe being cooked:
+- Title: ${recipe.title}
+- Ingredients: ${(recipe.ingredients || []).map((i) => `${i.amount || ''} ${i.name || ''}`.trim()).join(', ')}
+- Current Step (${stepIndex + 1}/${(recipe.steps || []).length}): ${currentStep}
+- User Kitchen & Taste Memory: ${preferences.tasteNotes || '(Empty)'}${visualDecisionSummary}
+
+Instructions:
+1. If multiple photos were shared in this session, explicitly compare the latest photo against the earlier photo (e.g., batter viscosity change, crust browning preservation).
+2. Respect every real-world equipment constraint the user states (e.g., "300°F is my air fryer's lowest temp") and adapt with practical staged steps (like foil tenting + short 5-8 min intervals).
+3. Give clear, recipe-specific stopping criteria (e.g., Basque cheesecake sets in fridge so thick non-runny paste is done, unlike sponge cake).
+4. If the next action needs a timed interval (e.g., 8 min or 5 min), set "suggestedTimer": {"seconds": 300, "label": "short label"}.
+5. If the user revealed a lasting kitchen/appliance fact (e.g., "Air fryer min temp is 300°F"), set "memoryUpdate" to a short 1-line note; otherwise null.
+6. If a clear calibration should be saved to this step for next time, set "recipeStepPatch" to the improved step text; otherwise null.
+
+Return STRICT valid JSON only (no ** asterisks):
+{"replyText":"Concise, practical visual diagnosis and next step","status":"needs_more_time"|"adjust_now"|"looks_ready","suggestedTimer":null or {"seconds":300,"label":"5 min · foil tent"},"memoryUpdate":null or "Short kitchen constraint to remember","recipeStepPatch":null or "Updated step instruction"}`;
+
+      // Build multimodal conversation history (keep up to 3 most recent photos for before/after visual diff!)
+      const recentHist = Array.isArray(history) ? history.slice(-8) : [];
+      const coachMessages = recentHist.map((m) => {
+        if (m.role === 'user' && m.imageDataUrl) {
+          return {
+            role: 'user',
+            content: [
+              { type: 'input_text', text: String(m.text || 'Here is a photo of my dish.') },
+              { type: 'input_image', image_url: m.imageDataUrl },
+            ],
+          };
+        }
+        return { role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.text || '') };
+      });
+
+      const currentTurnText =
+        String(message || '').trim() ||
+        (isZh ? '帮我看看这道菜现在的状态怎么样？' : 'Check how my dish looks right now.');
+      if (imageDataUrl) {
+        coachMessages.push({
+          role: 'user',
+          content: [
+            { type: 'input_text', text: `${currentTurnText}\n\n(Respond in valid JSON.)` },
+            { type: 'input_image', image_url: imageDataUrl },
+          ],
+        });
+      } else {
+        coachMessages.push({ role: 'user', content: currentTurnText });
+      }
+
+      // Use gpt-6.1-terra for sharp visual photo inspection; user's model for text-only follow-ups
+      const visionModel = hasAnyPhoto ? 'gpt-6.1-terra' : preferences.openaiModel || OPENAI_MODEL;
+      const coachRes = await callOpenAi(
+        coachInstruction,
+        coachMessages,
+        preferences.openaiApiKey,
+        visionModel,
+        { maxTokens: 2048, reasoningEffort: 'low', useWebSearch: false }
+      );
+      totalCostUsd += coachRes.estimatedCostUsd || 0;
+      const parsed = parseJsonObject(coachRes.text) || {};
+      const replyText = String(parsed.replyText || coachRes.text || '')
+        .replace(/\*\*/g, '')
+        .trim();
+
+      let suggestedTimer =
+        parsed.suggestedTimer && Number(parsed.suggestedTimer.seconds) >= 5
+          ? {
+              seconds: Math.round(Number(parsed.suggestedTimer.seconds)),
+              label: String(parsed.suggestedTimer.label || (isZh ? '补救计时' : 'Rescue Timer')),
+            }
+          : undefined;
+      if (!suggestedTimer && replyText) {
+        const autoT = detectStepTimer(replyText);
+        if (autoT) {
+          suggestedTimer = { seconds: autoT.timerSeconds, label: autoT.timerLabel };
+        }
+      }
+
+      const status =
+        parsed.status === 'looks_ready' ||
+        parsed.status === 'adjust_now' ||
+        parsed.status === 'needs_more_time'
+          ? parsed.status
+          : 'adjust_now';
+
+      return sendJson(res, 200, {
+        replyText,
+        status,
+        suggestedTimer,
+        memoryUpdate:
+          typeof parsed.memoryUpdate === 'string' && parsed.memoryUpdate.trim().length > 2
+            ? parsed.memoryUpdate.trim()
+            : undefined,
+        recipeStepPatch:
+          typeof parsed.recipeStepPatch === 'string' && parsed.recipeStepPatch.trim().length > 8
+            ? parsed.recipeStepPatch.trim()
+            : undefined,
+        estimatedCostUsd: totalCostUsd,
       });
     }
 

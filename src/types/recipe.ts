@@ -57,6 +57,23 @@ export interface Recipe {
   youtubeUrl?: string;
   createdAt?: number;
   editedByUser?: boolean;
+  verification?: {
+    verdict: 'pass' | 'revised' | 'warning';
+    note?: string;
+    chemistryProb?: number;
+    equipmentProb?: number;
+  };
+}
+
+export interface CookCoachMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  imageDataUrl?: string;
+  status?: 'needs_more_time' | 'adjust_now' | 'looks_ready';
+  suggestedTimer?: { seconds: number; label: string };
+  recipeStepPatch?: string;
+  timestamp: number;
 }
 
 export type SkillLevel = 'Total Beginner' | 'Learning Basics' | 'Comfortable';

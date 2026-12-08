@@ -182,5 +182,18 @@ await test('Cooking glossary timer extraction (EN & ZH), tips, and ISO duration 
   assert.equal(parseIsoDurationMinutes('PT1H15M'), 75);
 });
 
+await test('System-1 Decisions API Food-Science harness & multimodal Cook Mode Photo Coach wired', () => {
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server/index.mjs'), 'utf8');
+  const llmSrc = fs.readFileSync(path.join(ROOT, 'src/services/llmRecipeService.ts'), 'utf8');
+  const cookSrc = fs.readFileSync(path.join(ROOT, 'src/components/CookModeModal.tsx'), 'utf8');
+
+  assert.ok(serverSrc.includes('/v1/decisions'), 'Server should call OpenAI Decisions API (/v1/decisions)');
+  assert.ok(serverSrc.includes('verifyAndMaybeRepairRecipe'), 'Server should run Food-Science decision gate on drafted recipes');
+  assert.ok(serverSrc.includes("'/api/cook-coach'"), 'Server should expose /api/cook-coach multimodal endpoint');
+  assert.ok(serverSrc.includes("type: 'input_image'"), 'Server should send multimodal input_image to OpenAI vision');
+  assert.ok(llmSrc.includes('askCookCoachWithPhoto'), 'Client should expose askCookCoachWithPhoto');
+  assert.ok(cookSrc.includes('launchCameraAsync'), 'CookModeModal should support live camera dish checks');
+});
+
 fs.rmSync(OUT_DIR, { recursive: true, force: true });
 console.log(`\nALL ${passed} HARNESS TESTS PASSED!`);

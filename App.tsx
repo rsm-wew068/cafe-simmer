@@ -799,11 +799,49 @@ function MainApp() {
 
       <CookModeModal
         recipe={cookModeRecipe}
+        preferences={preferences}
         language={preferences.language}
         isLiked={cookModeRecipe ? likedIds.includes(cookModeRecipe.id) : false}
         onClose={() => setCookModeRecipe(null)}
         onMarkCooked={handleMarkCooked}
         onToggleLike={handleToggleLike}
+        onSaveKitchenMemory={(note) => {
+          const clean = note.trim();
+          if (!clean) return;
+          setPreferences((prev) => {
+            const existing = prev.tasteNotes?.trim() || '';
+            if (existing.toLowerCase().includes(clean.toLowerCase())) return prev;
+            const bullet = clean.startsWith('•') ? clean : `• ${clean}`;
+            const updated = {
+              ...prev,
+              tasteNotes: existing ? `${existing}\n${bullet}` : bullet,
+            };
+            savePreferences(updated).catch(() => {});
+            return updated;
+          });
+          showToast(
+            preferences.language === 'zh'
+              ? `已记住厨房偏好：${clean}`
+              : `Saved to Kitchen Memory: ${clean}`
+          );
+        }}
+        onPatchRecipeStep={(targetRecipe, stepIndex, newInstruction) => {
+          const nextSteps = targetRecipe.steps.map((s, idx) =>
+            idx === stepIndex ? { ...s, instruction: newInstruction } : s
+          );
+          const updated: Recipe = {
+            ...targetRecipe,
+            steps: nextSteps,
+            editedByUser: true,
+          };
+          handleUpdateRecipe(updated);
+          setCookModeRecipe(updated);
+          showToast(
+            preferences.language === 'zh'
+              ? '已将补救调整保存到这道食谱！'
+              : 'Saved calibration fix to this recipe!'
+          );
+        }}
       />
     </SafeAreaView>
   );

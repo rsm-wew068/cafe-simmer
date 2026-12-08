@@ -11,6 +11,8 @@ A bilingual (**English / 中文**) AI culinary companion and recipe app designed
 - **Single-Call Grounded Culinary Agent (`Ask`)**: Ask for any dish or café drink in English or Chinese; uses OpenAI Responses API (`reasoning: low`, strict JSON output, native `web_search` tool) to generate beginner-friendly recipes with verified web citations and real food photos.
 - **Flexible Personalization & Taste Memory (`For You`)**: Records structured taste events (`chat_ask`, `recipe_save`, `recipe_like`, `recipe_edit`, `recipe_dismiss`) plus inline `memoryUpdate` notes; manually triggered discovery curates 3 cohesive recipes tailored to your palate without repeating dismissed or shown dishes.
 - **Liked/Saved Favorite Consistency**: Avoids rigid regex locks — only recipes you explicitly **Like** or **Save** are forwarded as trusted favorites (`matchedFavoriteRecipeId`), leaving unliked dishes free for fresh styles and exploration.
+- **Dual-Process Food-Science Decision Harness (`System 1 + System 2`)**: Every newly drafted or edited recipe passes through a zero-output-token **OpenAI Decisions API** (`POST /v1/decisions` on `gpt-6-luna`, ~150ms, ~$0.00004/check) gate scoring `chemistry_valid`, `equipment_safe`, `sycophantic_swap`, `missing_doneness_cue`, and `verdict` (`pass` / `revise` / `reject_swap`). Only flagged drafts trigger a targeted repair or honest refusal — preventing sycophantic 1:1 bad swaps (e.g., milk for heavy cream) and air-fryer scorching traps without brittle hardcoded rules.
+- **Live Multimodal Cook Mode Photo Coach (`拍照检查 / Check My Dish`)**: Snap before/after photos of your dish mid-cook (`expo-image-picker`), run a System-1 visual decision check + System-2 vision comparison (`gpt-6.1-terra` with `input_image`), start **1-tap Rescue Timers** with real iOS background alerts (`expo-notifications`), auto-save appliance constraints (e.g., *"Air fryer min temp 300°F"*) into Kitchen Memory, and patch the saved recipe step for next time.
 - **Hands-Free Cook Mode**: Keeps the screen awake (`expo-keep-awake`), auto-detects English & Chinese durations directly from step text (including multi-timer steps like `30–60 分钟` and `5–10 秒`), tracks countdown via wall-clock timestamps across app backgrounding/lock screen, and schedules real iOS local notifications with sound (`expo-notifications`) plus triple haptic feedback.
 - **Built-In Token Cost Telemetry & Spend Guard**: Calculates per-request cost from OpenAI `usage` tokens (`gpt-6-luna`: $0.10 / $0.50 per 1M tokens; `gpt-6.1-terra`: $1.00 / $5.00 per 1M tokens) and enforces an editable **$1.00** spending limit on both client and server (`HTTP 402`).
 - **Seamless EN ↔ 中文 Switching**: Translates saved chats, Cookbook recipes, recommendations, and Taste Notes on demand when switching languages.
@@ -33,19 +35,21 @@ flowchart LR
     end
 
     subgraph Backend["Vercel Serverless API (Node.js · api/index.mjs -> server/index.mjs)"]
-        API["/api/chat · /api/recommend · /api/edit-recipe · /api/translate · /api/food-image"]
+        API["/api/chat · /api/recommend · /api/edit-recipe · /api/cook-coach · /api/translate"]
+        Gate["System-1 Food-Science & Visual Decision Gate (POST /v1/decisions)"]
         Budget["Token Cost Estimator & Spend Limit Guard (HTTP 402)"]
-        Timer["EN/ZH Step Timer Parser"]
+        API --> Gate
         API --> Budget
-        API --> Timer
     end
 
     subgraph External["External APIs"]
-        OpenAI["OpenAI Responses API (/v1/responses · gpt-6-luna / gpt-6.1-terra + web_search)"]
+        Decisions["OpenAI Decisions API (/v1/decisions · gpt-6-luna · 0 output tokens)"]
+        OpenAI["OpenAI Responses API (/v1/responses · gpt-6-luna / gpt-6.1-terra + web_search + vision)"]
         Photos["Food Photos (Wikipedia EN/ZH · Wikimedia Commons · TheMealDB)"]
     end
 
-    ClientSvc -->|"HTTPS JSON (with direct OpenAI fallback)"| API
+    ClientSvc -->|"HTTPS JSON + Base64 Photos"| API
+    Gate -->|"Calibrated probabilities"| Decisions
     API -->|"reasoning: low · json_object"| OpenAI
     API --> Photos
 ```

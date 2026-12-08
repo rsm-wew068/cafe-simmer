@@ -8,7 +8,11 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.rachelwang.meowcafe"
+      "bundleIdentifier": "com.rachelwang.meowcafe",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Meow Café uses your camera so you can snap photos of your dish mid-cook for live AI feedback.",
+        "NSPhotoLibraryUsageDescription": "Meow Café accesses your photos so you can share a picture of your dish for cooking feedback."
+      }
     },
     "android": {
       "adaptiveIcon": {

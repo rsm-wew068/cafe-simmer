@@ -343,6 +343,41 @@ export function RecipeDetailModal({
                 </TouchableOpacity>
               </View>
 
+              {recipe.verification?.note ? (
+                <View
+                  style={{
+                    backgroundColor: '#FCFBF7',
+                    borderWidth: 1,
+                    borderColor: COLORS.roseGold,
+                    borderRadius: RADIUS.sm,
+                    padding: 12,
+                    marginBottom: SPACING.md,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                    <Ionicons
+                      name="shield-checkmark-outline"
+                      size={15}
+                      color={COLORS.terracotta}
+                    />
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '800',
+                        letterSpacing: 0.8,
+                        color: COLORS.terracotta,
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      {isZh ? '厨师科学校验 · 已优化' : 'CHEF-CHECKED · CALIBRATED'}
+                    </Text>
+                  </View>
+                  <Text style={{ fontSize: 13, color: COLORS.ink, lineHeight: 19 }}>
+                    {recipe.verification.note}
+                  </Text>
+                </View>
+              ) : null}
+
               {/* Interactive "Chat to Edit This Recipe" Card */}
               <TouchableOpacity
                 style={styles.chatToggleBtn}
