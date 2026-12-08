@@ -444,6 +444,10 @@ function MainApp() {
   };
 
   const handleNotForMe = (recipe: Recipe) => {
+    const remainingRecs = aiRecommendations.filter((r) => r.id !== recipe.id);
+    setAiRecommendations(remainingRecs);
+    saveAiRecommendations(remainingRecs).catch(() => {});
+
     const updatedProfile = recordNotForMeSignal(learnedTaste, recipe);
     recordInteractionAndConsolidate(
       'recipe_dismiss',
@@ -452,7 +456,7 @@ function MainApp() {
       updatedProfile
     );
     showToast(
-      preferences.language === 'zh' ? '已隐藏类似推荐' : 'Hidden — we’ll show less like this'
+      preferences.language === 'zh' ? '已移除该推荐' : 'Removed from For You'
     );
   };
 

@@ -91,35 +91,8 @@ export function ForYouScreen({
     Boolean(preferences.tasteNotes?.trim());
 
   const visibleRecs = useMemo(() => {
-    const normKey = (s: string) =>
-      s
-        .toLowerCase()
-        .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
-        .trim();
-    const askedNorms = [
-      ...askedAndKnownTitles,
-      ...(learnedTaste.events || [])
-        .filter((e) => e.kind === 'chat_ask')
-        .map((e) => e.summary),
-    ]
-      .map(normKey)
-      .filter((s) => s.length >= 2);
-    const isEchoOfAsked = (title: string) => {
-      const t = normKey(title);
-      if (!t) return false;
-      return askedNorms.some((a) => {
-        if (t === a) return true;
-        const isCjk = /[\u4e00-\u9fff]/.test(a);
-        const strongDish = isCjk ? a.length >= 3 : a.includes(' ') && a.length >= 6;
-        return strongDish && (t.includes(a) || a.includes(t));
-      });
-    };
-
     const base = recommendations.filter(
-      (r) =>
-        !likedIds.includes(r.id) &&
-        !learnedTaste.mutedRecipeIds.includes(r.id) &&
-        !isEchoOfAsked(r.title)
+      (r) => !learnedTaste.mutedRecipeIds.includes(r.id)
     );
     if (vibeFilter === 'all') return base;
     return base.filter((r) => {
@@ -130,7 +103,7 @@ export function ForYouScreen({
       if (vibeFilter === 'quick') return r.prepMinutes + r.cookMinutes <= 20;
       return true;
     });
-  }, [recommendations, likedIds, learnedTaste.mutedRecipeIds, learnedTaste.events, askedAndKnownTitles, vibeFilter]);
+  }, [recommendations, learnedTaste.mutedRecipeIds, vibeFilter]);
 
   const leftCol = visibleRecs.filter((_, idx) => idx % 2 === 0);
   const rightCol = visibleRecs.filter((_, idx) => idx % 2 === 1);
@@ -317,7 +290,7 @@ export function ForYouScreen({
 
             <TouchableOpacity
               style={styles.primaryBtn}
-              onPress={() => handleGenerateRecommendations(false)}
+              onPress={() => handleGenerateRecommendations(true)}
               disabled={loadingRecs}
               activeOpacity={0.85}
             >
@@ -329,11 +302,11 @@ export function ForYouScreen({
               <Text style={styles.primaryBtnText}>
                 {loadingRecs
                   ? isZh
-                    ? '正在策展 3 道新菜品…'
-                    : 'CURATING 3 FRESH DISHES…'
+                    ? '正在添加 3 道新菜品…'
+                    : 'ADDING 3 NEW DISHES…'
                   : isZh
-                  ? '换一批推荐菜品'
-                  : 'CURATE 3 FRESH IDEAS'}
+                  ? '添加 3 道新推荐'
+                  : 'ADD 3 NEW IDEAS'}
               </Text>
             </TouchableOpacity>
 
