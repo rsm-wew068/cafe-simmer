@@ -219,5 +219,17 @@ await test('System-1 Decisions API Food-Science harness & multimodal Cook Mode P
   assert.ok(cookSrc.includes('launchCameraAsync'), 'CookModeModal should support live camera dish checks');
 });
 
+await test('For You recommendations exclude asked dishes and surface recommendationReason on cards', () => {
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server/index.mjs'), 'utf8');
+  const forYouSrc = fs.readFileSync(path.join(ROOT, 'src/screens/ForYouScreen.tsx'), 'utf8');
+  const cardSrc = fs.readFileSync(path.join(ROOT, 'src/components/RecipeCard.tsx'), 'utf8');
+
+  assert.ok(serverSrc.includes('HARD NOVELTY RULE'), 'Server /api/recommend must enforce HARD NOVELTY RULE');
+  assert.ok(serverSrc.includes('recommendationReason'), 'Server /api/recommend must return recommendationReason');
+  assert.ok(forYouSrc.includes('askedAndKnownTitles'), 'ForYouScreen must exclude asked/known dishes');
+  assert.ok(forYouSrc.includes('recommendationReason={recipe.recommendationReason'), 'ForYouScreen must pass recommendationReason to RecipeCard');
+  assert.ok(cardSrc.includes('reasonLabel'), 'RecipeCard must render distinct reasonLabel callout');
+});
+
 fs.rmSync(OUT_DIR, { recursive: true, force: true });
 console.log(`\nALL ${passed} HARNESS TESTS PASSED!`);

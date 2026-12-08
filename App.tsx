@@ -702,6 +702,17 @@ function MainApp() {
           <ForYouScreen
             recommendations={aiRecommendations}
             likedRecipes={allRecipes.filter((r) => likedIds.includes(r.id))}
+            askedAndKnownTitles={Array.from(
+              new Set(chatMessages.flatMap((m) => (m.recipes || []).map((r) => r.title)))
+            )}
+            savedAndCookedTitles={Array.from(
+              new Set([
+                ...userRecipes
+                  .filter((r) => savedIds.includes(r.id) || likedIds.includes(r.id) || r.source === 'custom')
+                  .map((r) => r.title),
+                ...cookedHistory.map((c) => c.recipeTitle),
+              ])
+            )}
             tasteInsight={tasteInsight}
             onSetRecommendations={handleSetAiRecommendations}
             preferences={preferences}

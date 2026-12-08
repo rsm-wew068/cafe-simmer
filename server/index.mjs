@@ -728,6 +728,10 @@ async function normalizeRecipeWithPhoto(raw, prefix, topHit, baseRecipe) {
     id: baseRecipe?.id || `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     title,
     subtitle: raw?.subtitle || baseRecipe?.subtitle,
+    recommendationReason:
+      typeof raw?.recommendationReason === 'string' && raw.recommendationReason.trim()
+        ? raw.recommendationReason.trim()
+        : baseRecipe?.recommendationReason,
     cuisine: raw?.cuisine || baseRecipe?.cuisine || 'International',
     mealType: raw?.mealType || baseRecipe?.mealType || 'Dinner',
     difficulty: raw?.difficulty || baseRecipe?.difficulty || 'Beginner',
@@ -973,25 +977,54 @@ Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText)
       const isZh = preferences.language === 'zh';
       const signalsText = formatWeightedSignals(events, likedRecipes);
 
+      // Combine EVERY asked query, liked/saved/cooked/shown dish so we NEVER repeat what the user already asked for
+      const askedSummaries = events
+        .filter((e) => e && (e.kind === 'chat_ask' || e.kind === 'recipe_save' || e.kind === 'recipe_like'))
+        .map((e) => String(e.summary || '').trim())
+        .filter(Boolean);
+      const forbiddenSet = new Set();
+      const forbiddenList = [];
+      for (const rawItem of [
+        ...(Array.isArray(excludeTitles) ? excludeTitles : []),
+        ...askedSummaries,
+        ...(Array.isArray(likedRecipes) ? likedRecipes.map((r) => r?.title) : []),
+      ]) {
+        const cleaned = String(rawItem || '').trim();
+        const key = cleaned.toLowerCase();
+        if (cleaned && !forbiddenSet.has(key)) {
+          forbiddenSet.add(key);
+          forbiddenList.push(cleaned);
+        }
+      }
+
       const langRule = isZh
-        ? 'CRITICAL: Write tasteInsight, title, subtitle, cuisine, ingredients, and steps 100% in natural Simplified Chinese (简体中文). Keep ONLY "imageSearchQuery" in English (2-4 words).'
+        ? 'CRITICAL: Write tasteInsight, title, subtitle, recommendationReason, cuisine, ingredients, and steps 100% in natural Simplified Chinese (简体中文). Keep ONLY "imageSearchQuery" in English (2-4 words).'
         : 'CRITICAL: Write EVERY field 100% in natural English — ZERO Chinese characters anywhere.';
 
       const recommendPrompt = `You are Meow Café's personal food curator.
 ${langRule}
-Read the user's real interaction signals and Taste Memory, reason about their flavor/texture/effort preferences like a perceptive foodie friend, use web search to verify authentic recipes when helpful, and generate 3 cohesive, beginner-friendly recipes they will genuinely crave next.
+Read the user's real interaction signals and Taste Memory, understand the underlying flavor/texture/effort DNA they enjoy, use web search to verify authentic recipes when helpful, and curate 3 BRAND-NEW, DIFFERENT dishes they have NOT asked for yet.
 
-User signals:
+HARD NOVELTY RULE (HIGHEST PRIORITY):
+- Below is the list of dishes/cravings the user has ALREADY asked for, cooked, saved, liked, or seen:
+  FORBIDDEN (NEVER recommend these dishes OR any minor variation/rewording of them): ${forbiddenList.slice(0, 40).join(' | ') || 'None'}
+- NEVER recommend the exact same dish they asked for! For example:
+  • If they asked for "Basque cheesecake" or "巴斯克芝士蛋糕", do NOT recommend any Basque cheesecake (not Air Fryer Basque Cheesecake, not Matcha Basque Cheesecake). Instead recommend a DIFFERENT adjacent dessert with similar creamy/caramelized café appeal (e.g., Hojicha Crème Caramel, Japanese Soufflé Pudding, or Black Sesame Panna Cotta).
+  • If they asked for "Pad Thai", do NOT recommend any Pad Thai. Recommend a DIFFERENT complementary dish (e.g., Pad See Ew, Thai Basil Chicken, or Mango Sticky Rice).
+  • If they asked for "matcha latte", do NOT recommend any matcha latte. Recommend a DIFFERENT café drink/treat (e.g., Hojicha Oat Cream Latte, Black Sesame Espresso Tonic, or Kinako Milk Pudding).
+- Every one of the 3 recipes MUST be a genuinely distinct dish name and concept from every item in the FORBIDDEN list AND from each other.
+
+User taste signals (use as inspiration for flavor/texture/cuisine direction ONLY — do NOT echo the same dish):
 ${signalsText}
 User's Taste Memory:
 ${preferences.tasteNotes || '(None yet)'}
 Avoid ingredients: ${(preferences.avoidIngredients || []).join(', ') || 'None'}
-Already shown/liked (DO NOT repeat): ${excludeTitles.slice(0, 25).join(', ')}
 
 Guidelines:
-- Blend their likes, saves, and recent asks coherently (e.g., if they loved a light silky café dessert, suggest cohesive café treats rather than random heavy dishes; if they asked for Thai food, suggest great complementary Thai dishes).
-- Each recipe's "subtitle" MUST be a natural, warm 1-sentence reason connecting back to their real tastes.
-- Include exactly 3 complete recipes with exact beginner-friendly measurements and clear steps (always include exact ingredient amounts inline inside each step so the cook never has to scroll back up).
+- Blend their likes, saves, and recent asks coherently into 3 fresh, beginner-friendly discoveries.
+- "subtitle": a crisp, appetizing 4–8 word dish description (e.g. "Silky roasted-tea custard with amber caramel").
+- "recommendationReason": REQUIRED 1 clear, specific sentence explaining WHY this new dish fits them — explicitly naming which dish/craving or taste note inspired it and how this offers a fresh twist (e.g., "Because you explored Basque cheesecake and like silky café desserts, this brings the same caramelized custard richness in a lighter chilled cup.").
+- Include exact beginner-friendly measurements and clear steps (always include exact ingredient amounts inline inside each step so the cook never has to scroll back up).
 
 Return STRICT valid JSON only:
 {
@@ -1000,7 +1033,8 @@ Return STRICT valid JSON only:
     {
       "title": "...",
       "imageSearchQuery": "2-4 word English food photo query",
-      "subtitle": "Natural human reason...",
+      "subtitle": "Crisp 4-8 word dish description",
+      "recommendationReason": "Specific 1-sentence reason connecting this NEW dish to their past asks/likes/taste memory",
       "cuisine": "...",
       "mealType": "Dinner|Drink|Lunch|Breakfast|Dessert|Snack",
       "difficulty": "Beginner",
@@ -1020,7 +1054,8 @@ Return STRICT valid JSON only:
         [
           {
             role: 'user',
-            content: 'Analyze my taste history and curate 3 cohesive, verified recipes for me now.',
+            content:
+              'Analyze my taste history and curate 3 brand-new, adjacent dishes I have NOT asked for yet, with a clear recommendationReason for each.',
           },
         ],
         preferences.openaiApiKey,
@@ -1032,11 +1067,35 @@ Return STRICT valid JSON only:
         typeof genParsed.tasteInsight === 'string' ? genParsed.tasteInsight.trim() : '';
       const rawList = Array.isArray(genParsed.recipes) ? genParsed.recipes.slice(0, 3) : [];
 
+      // Safety filter: drop any accidental echo of an already-asked/forbidden dish if other novel dishes exist
+      const normKey = (s) =>
+        String(s || '')
+          .toLowerCase()
+          .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+          .trim();
+      const forbiddenNorms = forbiddenList.map(normKey).filter((s) => s.length >= 2);
+      const isEchoOfForbidden = (title) => {
+        const t = normKey(title);
+        if (!t) return false;
+        return forbiddenNorms.some((f) => {
+          if (t === f) return true;
+          const isCjk = /[\u4e00-\u9fff]/.test(f);
+          const strongDish = isCjk ? f.length >= 3 : f.includes(' ') && f.length >= 6;
+          return strongDish && (t.includes(f) || f.includes(t));
+        });
+      };
+      const novelList = rawList.filter((r) => !isEchoOfForbidden(r?.title));
+      const finalRawList = novelList.length > 0 ? novelList : rawList;
+
       const enriched = await Promise.all(
-        rawList.map((r, i) =>
+        finalRawList.map((r, i) =>
           normalizeRecipeWithPhoto(
             {
               ...r,
+              recommendationReason:
+                (typeof r.recommendationReason === 'string' && r.recommendationReason.trim()) ||
+                r.subtitle ||
+                undefined,
               imageSearchQuery: r.imageSearchQuery || r.title,
             },
             'ai-rec',

@@ -308,8 +308,18 @@ export function RecipeDetailModal({
               </View>
 
               <Text style={styles.title}>{recipe.title}</Text>
-              {recipe.subtitle ? (
+              {recipe.subtitle &&
+              recipe.subtitle.trim() !== recipe.recommendationReason?.trim() ? (
                 <Text style={styles.subtitle}>{recipe.subtitle}</Text>
+              ) : null}
+
+              {recipe.recommendationReason ? (
+                <View style={styles.recReasonCard}>
+                  <Text style={styles.recReasonLabel}>
+                    ◆ {isZh ? '推荐理由' : 'WHY WE PICKED THIS FOR YOU'}
+                  </Text>
+                  <Text style={styles.recReasonText}>{recipe.recommendationReason}</Text>
+                </View>
               ) : null}
 
               {/* Prominent Save (Want to Make) + Like (Made & Loved) Buttons */}
@@ -1120,4 +1130,27 @@ const styles = StyleSheet.create({
   },
   stepIngPillName: { fontSize: 11, fontWeight: '600', color: COLORS.inkSecondary },
   stepIngPillAmt: { fontSize: 11, fontWeight: '800', color: COLORS.terracotta },
+  recReasonCard: {
+    marginTop: 10,
+    marginBottom: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: COLORS.terracottaSoft,
+    borderWidth: 1,
+    borderColor: COLORS.blushBorder,
+    borderRadius: 2,
+  },
+  recReasonLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    color: COLORS.terracottaDark,
+    marginBottom: 4,
+  },
+  recReasonText: {
+    fontFamily: FONTS.serif,
+    fontSize: 13,
+    lineHeight: 19,
+    color: COLORS.ink,
+  },
 });

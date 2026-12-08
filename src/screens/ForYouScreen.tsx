@@ -28,6 +28,8 @@ import { COLORS, FONTS, SHADOW, SPACING } from '../theme/theme';
 interface ForYouScreenProps {
   recommendations: Recipe[];
   likedRecipes: Recipe[];
+  askedAndKnownTitles?: string[];
+  savedAndCookedTitles?: string[];
   tasteInsight: string;
   onSetRecommendations: (recipes: Recipe[], insight?: string) => void;
   preferences: UserPreferences;
@@ -49,6 +51,8 @@ type VibeFilter = 'all' | 'cafe' | 'sweet' | 'savory' | 'quick';
 export function ForYouScreen({
   recommendations,
   likedRecipes,
+  askedAndKnownTitles = [],
+  savedAndCookedTitles = [],
   tasteInsight,
   onSetRecommendations,
   preferences,
@@ -87,8 +91,35 @@ export function ForYouScreen({
     Boolean(preferences.tasteNotes?.trim());
 
   const visibleRecs = useMemo(() => {
+    const normKey = (s: string) =>
+      s
+        .toLowerCase()
+        .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+        .trim();
+    const askedNorms = [
+      ...askedAndKnownTitles,
+      ...(learnedTaste.events || [])
+        .filter((e) => e.kind === 'chat_ask')
+        .map((e) => e.summary),
+    ]
+      .map(normKey)
+      .filter((s) => s.length >= 2);
+    const isEchoOfAsked = (title: string) => {
+      const t = normKey(title);
+      if (!t) return false;
+      return askedNorms.some((a) => {
+        if (t === a) return true;
+        const isCjk = /[\u4e00-\u9fff]/.test(a);
+        const strongDish = isCjk ? a.length >= 3 : a.includes(' ') && a.length >= 6;
+        return strongDish && (t.includes(a) || a.includes(t));
+      });
+    };
+
     const base = recommendations.filter(
-      (r) => !likedIds.includes(r.id) && !learnedTaste.mutedRecipeIds.includes(r.id)
+      (r) =>
+        !likedIds.includes(r.id) &&
+        !learnedTaste.mutedRecipeIds.includes(r.id) &&
+        !isEchoOfAsked(r.title)
     );
     if (vibeFilter === 'all') return base;
     return base.filter((r) => {
@@ -99,7 +130,7 @@ export function ForYouScreen({
       if (vibeFilter === 'quick') return r.prepMinutes + r.cookMinutes <= 20;
       return true;
     });
-  }, [recommendations, likedIds, learnedTaste.mutedRecipeIds, vibeFilter]);
+  }, [recommendations, likedIds, learnedTaste.mutedRecipeIds, learnedTaste.events, askedAndKnownTitles, vibeFilter]);
 
   const leftCol = visibleRecs.filter((_, idx) => idx % 2 === 0);
   const rightCol = visibleRecs.filter((_, idx) => idx % 2 === 1);
@@ -117,10 +148,22 @@ export function ForYouScreen({
     setLoadingRecs(true);
     setStatusMsg(null);
     try {
-      const excludeTitles = [
-        ...learnedTaste.likedRecipeTitles,
-        ...recommendations.map((r) => r.title),
-      ];
+      const allAskedEvents = (learnedTaste.events || [])
+        .filter((e) => e.kind === 'chat_ask' || e.kind === 'recipe_save' || e.kind === 'recipe_like')
+        .map((e) => e.summary);
+      const excludeTitles = Array.from(
+        new Set(
+          [
+            ...askedAndKnownTitles,
+            ...savedAndCookedTitles,
+            ...allAskedEvents,
+            ...learnedTaste.likedRecipeTitles,
+            ...recommendations.map((r) => r.title),
+          ]
+            .map((s) => String(s || '').trim())
+            .filter(Boolean)
+        )
+      );
       const res = await recommendRecipesWithLlm(
         preferences,
         learnedTaste,
@@ -274,7 +317,7 @@ export function ForYouScreen({
 
             <TouchableOpacity
               style={styles.primaryBtn}
-              onPress={() => handleGenerateRecommendations(true)}
+              onPress={() => handleGenerateRecommendations(false)}
               disabled={loadingRecs}
               activeOpacity={0.85}
             >
@@ -335,6 +378,8 @@ export function ForYouScreen({
                     language={preferences.language}
                     isSaved={savedIds.includes(recipe.id)}
                     isLiked={likedIds.includes(recipe.id)}
+                    recommendationReason={recipe.recommendationReason || recipe.subtitle}
+                    reasonLabel={isZh ? '推荐理由' : 'WHY FOR YOU'}
                     variant="masonry"
                     tall={idx % 2 === 0}
                     onPress={() => onSelectRecipe(recipe)}
@@ -352,6 +397,8 @@ export function ForYouScreen({
                     language={preferences.language}
                     isSaved={savedIds.includes(recipe.id)}
                     isLiked={likedIds.includes(recipe.id)}
+                    recommendationReason={recipe.recommendationReason || recipe.subtitle}
+                    reasonLabel={isZh ? '推荐理由' : 'WHY FOR YOU'}
                     variant="masonry"
                     tall={idx % 2 === 1}
                     onPress={() => onSelectRecipe(recipe)}

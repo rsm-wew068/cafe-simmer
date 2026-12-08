@@ -192,6 +192,10 @@ function normalizeLlmRecipe(
       `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     title: String(raw.title || baseRecipe?.title || 'AI Recipe').trim(),
     subtitle: raw.subtitle || baseRecipe?.subtitle,
+    recommendationReason:
+      typeof raw.recommendationReason === 'string' && raw.recommendationReason.trim()
+        ? raw.recommendationReason.trim()
+        : baseRecipe?.recommendationReason,
     cuisine: raw.cuisine || baseRecipe?.cuisine || 'International',
     mealType: (raw.mealType as MealType) || baseRecipe?.mealType || 'Dinner',
     difficulty: (raw.difficulty as Difficulty) || baseRecipe?.difficulty || 'Beginner',
@@ -670,8 +674,8 @@ export async function recommendRecipesWithLlm(
   }
 
   const langRule = isZh
-    ? 'CRITICAL: Write EVERY field (tasteInsight, title, subtitle, cuisine, ingredients, steps) 100% in natural Simplified Chinese (简体中文).'
-    : 'CRITICAL: Write EVERY field (tasteInsight, title, subtitle, cuisine, ingredients, steps) 100% in natural English — even if Liked recipe titles are in Chinese! NEVER include Chinese characters.';
+    ? 'CRITICAL: Write EVERY field (tasteInsight, title, subtitle, recommendationReason, cuisine, ingredients, steps) 100% in natural Simplified Chinese (简体中文).'
+    : 'CRITICAL: Write EVERY field (tasteInsight, title, subtitle, recommendationReason, cuisine, ingredients, steps) 100% in natural English — even if Liked recipe titles are in Chinese! NEVER include Chinese characters.';
 
   const likedDetails =
     compactLiked.length > 0
@@ -683,19 +687,33 @@ export async function recommendRecipesWithLlm(
           .join('\n')
       : learnedTaste.likedRecipeTitles.map((t) => `- ${t}`).join('\n') || 'None yet';
 
-  const systemInstruction = `You are a food-loving friend recommending 3 recipes someone will genuinely crave next.
+  const recentAskedItems = (learnedTaste.events || [])
+    .filter((e) => e.kind === 'chat_ask')
+    .map((e) => e.summary)
+    .filter(Boolean);
+  const allForbidden = Array.from(
+    new Set([...excludeTitles, ...recentAskedItems, ...learnedTaste.likedRecipeTitles].filter(Boolean))
+  );
+
+  const systemInstruction = `You are a food-loving friend recommending 3 BRAND-NEW recipes someone has NOT asked for yet.
 ${langRule}
-First analyze WHY they liked these dishes (flavor balance: bittersweet/earthy vs sugary, texture: silky/chilled/crispy, effort: no-bake vs baked, light/low-calorie vibe).
-For example, if someone liked low-calorie tiramisu, they love lightly sweet, silky chilled café treats with bittersweet coffee/tea/cocoa depth — recommend cohesive ideas like Light Matcha Yogurt Tiramisu, Espresso Milk Pudding, or Yogurt Basque Cheesecake, NOT random baked citrus cakes or unrelated cocktails.
+HARD NOVELTY RULE:
+- NEVER recommend any dish in this FORBIDDEN list OR any minor variation/rewording of it (e.g., if they asked for Basque cheesecake, do NOT recommend any Basque cheesecake; if they asked for Pad Thai, do NOT recommend any Pad Thai):
+  FORBIDDEN: ${allForbidden.slice(0, 40).join(' | ') || 'None'}
+- Recommend 3 genuinely DIFFERENT adjacent dishes that match the underlying flavor/texture/effort vibe they like.
 
 User's ❤️ Liked recipes:
 ${likedDetails}
+Recent asks (use for flavor inspiration ONLY — do NOT recommend the same dish): ${recentAskedItems.slice(0, 8).join(', ') || 'None'}
 User's Agent Taste Memory: ${prefs.tasteNotes || 'None'}
 Avoid ingredients: ${prefs.avoidIngredients.join(', ') || 'None'}
-Do NOT repeat: ${excludeTitles.slice(0, 25).join(', ')}
+
+For each recipe include:
+- "subtitle": crisp 4–8 word dish description.
+- "recommendationReason": REQUIRED 1 specific sentence explaining WHY you picked this NEW dish based on their likes/asks/taste memory.
 
 Return ONLY valid JSON:
-{"tasteInsight":"1 warm human sentence about their palate","recipes":[{"title":"...","subtitle":"Natural human reason...","cuisine":"...","mealType":"Dinner|Drink|Lunch|Breakfast|Dessert|Snack","difficulty":"Beginner","prepMinutes":10,"cookMinutes":10,"servings":2,"emoji":"🍮","dietaryTags":[],"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"..."}]}]}`;
+{"tasteInsight":"1 warm human sentence about their palate","recipes":[{"title":"...","subtitle":"Short dish blurb","recommendationReason":"Specific 1-sentence reason connecting this NEW dish to their tastes","cuisine":"...","mealType":"Dinner|Drink|Lunch|Breakfast|Dessert|Snack","difficulty":"Beginner","prepMinutes":10,"cookMinutes":10,"servings":2,"emoji":"🍮","dietaryTags":[],"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"..."}]}]}`;
 
   const { text, webHits, searchedQueries } = await callOpenAiDirect(
     openaiApiKey,
@@ -705,8 +723,8 @@ Return ONLY valid JSON:
       {
         role: 'user',
         content: isZh
-          ? '请像懂美食的朋友一样，用纯中文分析我的口味并推荐 3 道我真的会想做的新食谱。'
-          : 'Think like a foodie friend, summarize my palate, and recommend 3 cohesive recipes in 100% English.',
+          ? '请像懂美食的朋友一样，用纯中文分析我的口味，推荐 3 道我还没问过的新食谱，并为每道菜写清楚 recommendationReason（推荐理由）。'
+          : 'Think like a foodie friend, summarize my palate, and recommend 3 brand-new adjacent recipes I have NOT asked for yet, each with a clear recommendationReason, in 100% English.',
       },
     ],
     { useWebSearch: true, reasoningEffort: 'low' }
@@ -715,7 +733,16 @@ Return ONLY valid JSON:
   const list = Array.isArray(parsed?.recipes) ? (parsed.recipes as Array<Partial<Recipe>>) : [];
   const enriched = await Promise.all(
     list.slice(0, 3).map(async (r, idx) => {
-      const norm = normalizeLlmRecipe(r, 'ai-rec', webHits[idx] || webHits[0]);
+      const norm = normalizeLlmRecipe(
+        {
+          ...r,
+          recommendationReason:
+            (typeof r.recommendationReason === 'string' && r.recommendationReason.trim()) ||
+            r.subtitle,
+        },
+        'ai-rec',
+        webHits[idx] || webHits[0]
+      );
       if (!norm.imageUrl) {
         const imgQ = String((r as { imageSearchQuery?: string }).imageSearchQuery || norm.title);
         norm.imageUrl = await resolveRealFoodImageUrl(imgQ);
@@ -783,6 +810,7 @@ export async function translateAppContentWithLlm(
       id: r.id,
       title: r.title,
       subtitle: r.subtitle || '',
+      recommendationReason: r.recommendationReason || '',
       cuisine: r.cuisine,
       ingredients: r.ingredients.map((i) => ({ name: i.name, amount: i.amount })),
       steps: r.steps.map((s) => ({
@@ -856,6 +884,7 @@ Keep all IDs and JSON structure identical. Return ONLY valid JSON.`;
     id: string;
     title?: string;
     subtitle?: string;
+    recommendationReason?: string;
     cuisine?: string;
     ingredients?: Array<{ name?: string; amount?: string }>;
     steps?: Array<{ instruction?: string; timerLabel?: string; beginnerTip?: string }>;
@@ -874,6 +903,10 @@ Keep all IDs and JSON structure identical. Return ONLY valid JSON.`;
         ...r,
         title: tr.title || r.title,
         subtitle: tr.subtitle !== undefined ? tr.subtitle : r.subtitle,
+        recommendationReason:
+          tr.recommendationReason !== undefined
+            ? tr.recommendationReason || r.recommendationReason
+            : r.recommendationReason,
         cuisine: tr.cuisine || r.cuisine,
         ingredients: r.ingredients.map((ing, idx) => ({
           ...ing,

@@ -17,6 +17,7 @@ interface RecipeCardProps {
   isSaved: boolean;
   isLiked: boolean;
   recommendationReason?: string;
+  reasonLabel?: string;
   variant?: 'editorial' | 'masonry';
   tall?: boolean;
   onPress: () => void;
@@ -37,6 +38,7 @@ export function RecipeCard({
   isSaved,
   isLiked,
   recommendationReason,
+  reasonLabel,
   variant = 'editorial',
   tall = false,
   onPress,
@@ -175,7 +177,7 @@ export function RecipeCard({
           {recipe.title}
         </Text>
 
-        {recipe.subtitle ? (
+        {recipe.subtitle && recipe.subtitle.trim() !== recommendationReason?.trim() ? (
           <Text
             style={[styles.subtitle, isMasonry && styles.masonrySub]}
             numberOfLines={2}
@@ -185,9 +187,18 @@ export function RecipeCard({
         ) : null}
 
         {recommendationReason ? (
-          <Text style={styles.reasonText} numberOfLines={1}>
-            ◆ {recommendationReason}
-          </Text>
+          reasonLabel ? (
+            <View style={styles.reasonBox}>
+              <Text style={styles.reasonLabel}>◆ {reasonLabel}</Text>
+              <Text style={styles.reasonBody} numberOfLines={3}>
+                {recommendationReason}
+              </Text>
+            </View>
+          ) : (
+            <Text style={styles.reasonText} numberOfLines={1}>
+              ◆ {recommendationReason}
+            </Text>
+          )
         ) : null}
       </TouchableOpacity>
     </View>
@@ -365,5 +376,31 @@ const styles = StyleSheet.create({
     color: COLORS.terracotta,
     marginTop: 6,
     letterSpacing: 0.4,
+  },
+  reasonBox: {
+    width: '100%',
+    marginTop: 8,
+    paddingTop: 7,
+    paddingHorizontal: 7,
+    paddingBottom: 6,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    backgroundColor: COLORS.terracottaSoft,
+    borderRadius: 2,
+  },
+  reasonLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 1.0,
+    color: COLORS.terracottaDark,
+    marginBottom: 2,
+    textAlign: 'center',
+  },
+  reasonBody: {
+    fontFamily: FONTS.serif,
+    fontSize: 11,
+    lineHeight: 15,
+    color: COLORS.ink,
+    textAlign: 'center',
   },
 });

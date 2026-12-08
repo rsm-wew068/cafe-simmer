@@ -39,6 +39,7 @@ export interface Recipe {
   id: string;
   title: string;
   subtitle?: string;
+  recommendationReason?: string;
   cuisine: string;
   mealType: MealType;
   difficulty: Difficulty;
