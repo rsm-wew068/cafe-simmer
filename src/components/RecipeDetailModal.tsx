@@ -35,9 +35,11 @@ interface RecipeDetailModalProps {
   preferences: UserPreferences;
   isSaved: boolean;
   isLiked: boolean;
+  isMade?: boolean;
   onClose: () => void;
   onToggleSave: (recipe: Recipe) => void;
   onToggleLike: (recipe: Recipe) => void;
+  onMarkMade?: (recipe: Recipe) => void;
   onUpdateRecipe: (updated: Recipe) => void;
   onRecordRecipeEdit: (recipe: Recipe, editMessage: string) => void;
   onStartCookMode: (recipe: Recipe) => void;
@@ -66,9 +68,11 @@ export function RecipeDetailModal({
   preferences,
   isSaved,
   isLiked,
+  isMade = false,
   onClose,
   onToggleSave,
   onToggleLike,
+  onMarkMade,
   onUpdateRecipe,
   onRecordRecipeEdit,
   onStartCookMode,
@@ -342,6 +346,33 @@ export function RecipeDetailModal({
                     {isLiked ? t.likedBtn : t.likeBtn}
                   </Text>
                 </TouchableOpacity>
+
+                {onMarkMade ? (
+                  <TouchableOpacity
+                    style={[
+                      styles.slBtn,
+                      isMade && {
+                        backgroundColor: COLORS.basil,
+                        borderColor: COLORS.basil,
+                      },
+                    ]}
+                    onPress={() => onMarkMade(recipe)}
+                  >
+                    <Ionicons
+                      name={isMade ? 'checkmark-circle' : 'checkmark-circle-outline'}
+                      size={17}
+                      color={isMade ? COLORS.white : COLORS.basil}
+                    />
+                    <Text
+                      style={[
+                        styles.slText,
+                        { color: isMade ? COLORS.white : COLORS.basil },
+                      ]}
+                    >
+                      {isZh ? (isMade ? '已做过' : '做过') : isMade ? 'Made' : 'Made It'}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
 
               {recipe.verification?.note ? (

@@ -604,6 +604,7 @@ function MainApp() {
   };
 
   const handleMarkCooked = (recipe: Recipe) => {
+    persistRecipeIfNeeded(recipe);
     const entry: CookedEntry = {
       recipeId: recipe.id,
       recipeTitle: recipe.title,
@@ -615,6 +616,11 @@ function MainApp() {
       saveCookedHistory(next).catch(() => {});
       return next;
     });
+    showToast(
+      preferences.language === 'zh'
+        ? '已记录到菜谱本「做过」'
+        : 'Added to Cookbook → Made'
+    );
   };
 
   const handleStartCookMode = (recipe: Recipe) => {
@@ -788,9 +794,15 @@ function MainApp() {
         preferences={preferences}
         isSaved={selectedRecipe ? savedIds.includes(selectedRecipe.id) : false}
         isLiked={selectedRecipe ? likedIds.includes(selectedRecipe.id) : false}
+        isMade={
+          selectedRecipe
+            ? cookedHistory.some((c) => c.recipeId === selectedRecipe.id)
+            : false
+        }
         onClose={() => setSelectedRecipe(null)}
         onToggleSave={handleToggleSave}
         onToggleLike={handleToggleLike}
+        onMarkMade={handleMarkCooked}
         onUpdateRecipe={handleUpdateRecipe}
         onRecordRecipeEdit={handleRecordRecipeEdit}
         onStartCookMode={handleStartCookMode}

@@ -58,12 +58,16 @@ export const TRANSLATIONS = {
     newRecipeBtn: 'New Recipe',
     subTabSaved: 'Saved',
     subTabLiked: 'Liked',
-    subTabMine: 'Edited / Mine',
+    subTabMade: 'Made',
+    subTabMine: 'Mine',
     emptySavedTitle: 'No saved recipes yet',
     emptySavedSub: 'Tap Save on any recipe to keep it here.',
     emptyLikedTitle: 'No favorites yet',
     emptyLikedSub:
       'Tap Like on recipes you made and loved — that’s how For You learns your taste.',
+    emptyMadeTitle: 'No dishes made yet',
+    emptyMadeSub:
+      'Finish a dish in Cook Mode or tap Made on any recipe to build your kitchen log.',
     emptyMineTitle: 'No custom or edited recipes yet',
     emptyMineSub:
       'Customize any recipe in Chef Chat or tap "+ New Recipe" to jot down your own.',
@@ -177,11 +181,14 @@ export const TRANSLATIONS = {
     newRecipeBtn: '写菜谱',
     subTabSaved: '已收藏',
     subTabLiked: '喜欢',
-    subTabMine: '已改/自建',
+    subTabMade: '做过',
+    subTabMine: '自建',
     emptySavedTitle: '还没有收藏的菜谱',
     emptySavedSub: '看到喜欢的食谱点一下收藏，就会保存在这里。',
     emptyLikedTitle: '还没有点过喜欢',
     emptyLikedSub: '做好且觉得好吃的点一下喜欢，推荐页就会越懂你。',
+    emptyMadeTitle: '还没有做过的菜谱',
+    emptyMadeSub: '在烹饪模式完成一道菜，或点一下「做过」，就会记录在这里。',
     emptyMineTitle: '还没有修改或自建的菜谱',
     emptyMineSub: '在任意菜谱里通过对话调整甜度或食材，或点「写菜谱」记录独家配方。',
 

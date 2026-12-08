@@ -41,7 +41,7 @@ interface CookbookScreenProps {
   onAddCustomRecipe: (recipe: Recipe) => void;
 }
 
-type SubTab = 'saved' | 'liked' | 'mine';
+type SubTab = 'saved' | 'liked' | 'made' | 'mine';
 
 function getChefRank(
   count: number,
@@ -91,6 +91,25 @@ export function CookbookScreen({
     () => allRecipes.filter((r) => likedIds.includes(r.id)),
     [allRecipes, likedIds]
   );
+
+  const madeRecipes = useMemo(() => {
+    const byId = new Map(allRecipes.map((r) => [r.id, r]));
+    const countMap = new Map<string, number>();
+    const orderedIds: string[] = [];
+    for (const entry of cookedHistory) {
+      countMap.set(entry.recipeId, (countMap.get(entry.recipeId) || 0) + 1);
+      if (!orderedIds.includes(entry.recipeId)) {
+        orderedIds.push(entry.recipeId);
+      }
+    }
+    return orderedIds
+      .map((id) => {
+        const rec = byId.get(id);
+        if (!rec) return null;
+        return { recipe: rec, count: countMap.get(id) || 1 };
+      })
+      .filter((x): x is { recipe: Recipe; count: number } => Boolean(x));
+  }, [allRecipes, cookedHistory]);
 
   const myRecipes = useMemo(
     () =>
@@ -219,6 +238,7 @@ export function CookbookScreen({
             [
               { key: 'saved', label: `${t.subTabSaved} (${savedRecipes.length})` },
               { key: 'liked', label: `${t.subTabLiked} (${likedRecipes.length})` },
+              { key: 'made', label: `${t.subTabMade} (${madeRecipes.length})` },
               { key: 'mine', label: `${t.subTabMine} (${myRecipes.length})` },
             ] as const
           ).map((item) => {
@@ -232,6 +252,7 @@ export function CookbookScreen({
                 <Text
                   style={[styles.segText, active && styles.segTextActive]}
                   numberOfLines={1}
+                  adjustsFontSizeToFit
                 >
                   {active ? `◆ ${item.label}` : item.label}
                 </Text>
@@ -332,6 +353,76 @@ export function CookbookScreen({
                       language={preferences.language}
                       isSaved={savedIds.includes(recipe.id)}
                       isLiked
+                      variant="masonry"
+                      tall={idx % 2 === 1}
+                      onPress={() => onSelectRecipe(recipe)}
+                      onToggleSave={() => onToggleSave(recipe)}
+                      onToggleLike={() => onToggleLike(recipe)}
+                    />
+                  ))}
+              </View>
+            </View>
+          )
+        ) : null}
+
+        {tab === 'made' ? (
+          madeRecipes.length === 0 ? (
+            <MenuCardFrame style={styles.emptyFrame} innerStyle={styles.emptyInner}>
+              <View style={styles.emptyIconFrame}>
+                <Ionicons name="checkmark-circle-outline" size={20} color={COLORS.terracotta} />
+              </View>
+              <Text style={styles.emptyTitle}>{t.emptyMadeTitle}</Text>
+              <OrnamentDivider style={{ width: '60%' }} />
+              <Text style={styles.emptySub}>{t.emptyMadeSub}</Text>
+            </MenuCardFrame>
+          ) : (
+            <View style={styles.masonryRow}>
+              <View style={styles.masonryCol}>
+                {madeRecipes
+                  .filter((_, i) => i % 2 === 0)
+                  .map(({ recipe, count }, idx) => (
+                    <RecipeCard
+                      key={recipe.id}
+                      recipe={recipe}
+                      language={preferences.language}
+                      isSaved={savedIds.includes(recipe.id)}
+                      isLiked={likedIds.includes(recipe.id)}
+                      recommendationReason={
+                        count > 1
+                          ? isZh
+                            ? `做过 ${count} 次`
+                            : `Made ${count}×`
+                          : isZh
+                          ? '已做过'
+                          : 'Made'
+                      }
+                      variant="masonry"
+                      tall={idx % 2 === 0}
+                      onPress={() => onSelectRecipe(recipe)}
+                      onToggleSave={() => onToggleSave(recipe)}
+                      onToggleLike={() => onToggleLike(recipe)}
+                    />
+                  ))}
+              </View>
+              <View style={styles.masonryCol}>
+                {madeRecipes
+                  .filter((_, i) => i % 2 === 1)
+                  .map(({ recipe, count }, idx) => (
+                    <RecipeCard
+                      key={recipe.id}
+                      recipe={recipe}
+                      language={preferences.language}
+                      isSaved={savedIds.includes(recipe.id)}
+                      isLiked={likedIds.includes(recipe.id)}
+                      recommendationReason={
+                        count > 1
+                          ? isZh
+                            ? `做过 ${count} 次`
+                            : `Made ${count}×`
+                          : isZh
+                          ? '已做过'
+                          : 'Made'
+                      }
                       variant="masonry"
                       tall={idx % 2 === 1}
                       onPress={() => onSelectRecipe(recipe)}
