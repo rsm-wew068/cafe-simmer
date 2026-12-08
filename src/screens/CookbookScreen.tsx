@@ -62,16 +62,10 @@ interface CookbookScreenProps {
 type SubTab = 'saved' | 'liked' | 'made' | 'mine';
 
 function getChefRank(
-  count: number,
+  _count: number,
   isZh: boolean
-): { title: string; nextAt: number; icon: keyof typeof Ionicons.glyphMap } {
-  if (count >= 20)
-    return { title: isZh ? '传奇大厨' : 'Maison Chef', nextAt: 50, icon: 'trophy-outline' };
-  if (count >= 10)
-    return { title: isZh ? '私房主厨' : 'Head Chef', nextAt: 20, icon: 'flame-outline' };
-  if (count >= 4)
-    return { title: isZh ? '家常掌勺' : 'Home Chef', nextAt: 10, icon: 'restaurant-outline' };
-  return { title: isZh ? '家常食客' : 'Kitchen Regular', nextAt: 4, icon: 'paw' };
+): { title: string; icon: keyof typeof Ionicons.glyphMap } {
+  return { title: isZh ? '家常主厨' : 'Home Chef', icon: 'restaurant-outline' };
 }
 
 export function CookbookScreen({
