@@ -72,6 +72,26 @@ const ZH_FOOD_DICT = [
   ['椰香', 'coconut'],
   ['柠檬', 'lemon'],
   ['酸奶', 'yogurt'],
+  ['拍黄瓜', 'smashed cucumber salad'],
+  ['黄瓜', 'cucumber salad'],
+  ['卤肉饭', 'braised pork rice'],
+  ['滷肉飯', 'braised pork rice'],
+  ['红烧肉', 'red braised pork belly'],
+  ['番茄炒蛋', 'tomato egg stir fry'],
+  ['麻婆豆腐', 'mapo tofu'],
+  ['宫保鸡丁', 'kung pao chicken'],
+  ['糖醋排骨', 'sweet and sour pork ribs'],
+  ['可乐鸡翅', 'braised chicken wings'],
+  ['鸡蛋羹', 'chinese steamed eggs'],
+  ['蛋炒饭', 'egg fried rice'],
+  ['鱼香茄子', 'chinese eggplant stir fry'],
+  ['土豆丝', 'stir fried shredded potato'],
+  ['青椒肉丝', 'pork pepper stir fry'],
+  ['口水鸡', 'mouthwatering chicken'],
+  ['水煮鱼', 'sichuan boiled fish'],
+  ['酸菜鱼', 'suancai fish'],
+  ['蒜蓉', 'garlic'],
+  ['排骨', 'pork ribs'],
   ['三文鱼', 'pan seared salmon'],
   ['波奇饭', 'poke bowl'],
   ['泰式炒河粉', 'pad thai'],
@@ -114,21 +134,40 @@ function buildImageCandidates(query) {
   return Array.from(new Set(out.filter(Boolean)));
 }
 
+const NON_FOOD_WIKI_RE =
+  /\b(born\s+\d|actor|actress|singer|musician|rapper|politician|youtuber|influencer|activist|entrepreneur|director|author|writer|novelist|athlete|footballer|basketball|baseball|comedian|artist|painter|film|movie|album|song|band|television|tv series|episode|novel|comic|video game|company|corporation|municipality|province|district|village|river|mountain|airport|railway|station|university|school|church|cathedral|person|biography)\b|人物|演员|歌手|导演|电影|电视剧|专辑|歌曲|小说|运动员|政治家|主持人|网红|博主|企业|公司|车站|铁路|机场|学校|大学|教堂/i;
+
+const FOOD_POSITIVE_RE =
+  /\b(dish|food|salad|soup|noodle|rice|cake|dessert|pastry|drink|tea|coffee|beverage|cuisine|snack|bread|sauce|stew|curry|pasta|pizza|chicken|pork|beef|fish|tofu|egg|vegetable|fruit|cucumber|garlic|cooking|culinary|recipe|meal|appetizer|side dish|meat|seafood|stir[- ]?fry|braised|steamed|roasted|fried|baked|dumpling|taco|sandwich|burger|pie|tart|pudding|latte|matcha|smoothie|cocktail|cheesecake|tiramisu|ramen|udon|porridge|pancake|waffle|croissant|cookie|brownie|ice cream|gelato|sorbet|dip|condiment|pickled|fermented|broth|dumplings)\b|菜|料理|美食|甜点|甜品|饮品|小吃|主食|汤|面|饭|糕|茶|咖啡|食材|蔬菜|水果|黄瓜|调料|烹饪|风味|凉拌|炒|炖|烤|蒸|卤|滷|肉|鱼|虾|豆腐|蛋/i;
+
+const BAD_COMMONS_IMAGE_RE =
+  /logo|icon|map|flag|diagram|symbol|coat_of_arms|portrait|headshot|selfie|person|people|actor|actress|singer|musician|politician|conference|tedx?|stage|speech|interview|premiere|festival|jacket|man_|woman_|boy_|girl_|book_cover|album_cover|poster|screenshot/i;
+
+function isVerifiedFoodWikiPage(page) {
+  const title = String(page?.title || '');
+  const desc = String(page?.description || '');
+  const extract = String(page?.extract || '');
+  const combined = `${title} ${desc} ${extract}`;
+  if (!combined.trim()) return false;
+  if (NON_FOOD_WIKI_RE.test(desc) || NON_FOOD_WIKI_RE.test(extract)) return false;
+  return FOOD_POSITIVE_RE.test(combined);
+}
+
 /**
- * Resolves a real, high-res food photograph (never an emoji placeholder!)
- * using Chinese->English mapping + Wikipedia EN/ZH -> Wikimedia Commons -> TheMealDB.
+ * Resolves a real, verified food photograph (never a random person/portrait!)
+ * using Chinese->English mapping + verified Wikipedia PageImages -> Wikimedia Commons -> TheMealDB.
  */
 async function resolveRealFoodImageUrl(query) {
   const candidates = buildImageCandidates(query);
   for (const cand of candidates) {
     const isCjk = /[\u4e00-\u9fff]/.test(cand);
-    // 1. Wikipedia EN/ZH PageImages
+    // 1. Wikipedia EN/ZH PageImages (strictly verified as food/dish — rejects biographies & non-food!)
     try {
       const lang = isCjk ? 'zh' : 'en';
       const res = await fetchWithTimeout(
         `https://${lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
           cand
-        )}&gsrlimit=3&prop=pageimages&piprop=thumbnail&pithumbsize=700&format=json`,
+        )}&gsrlimit=5&prop=pageimages|description|extracts&exintro=1&exsentences=2&explaintext=1&piprop=thumbnail&pithumbsize=700&format=json`,
         {},
         4500
       );
@@ -139,7 +178,12 @@ async function resolveRealFoodImageUrl(query) {
         );
         for (const p of pages) {
           const src = p?.thumbnail?.source;
-          if (src && !/\.svg(\?|$)/i.test(src) && !/flag|map|logo|icon|diagram/i.test(src)) {
+          if (
+            src &&
+            !/\.svg(\?|$)/i.test(src) &&
+            !BAD_COMMONS_IMAGE_RE.test(src) &&
+            isVerifiedFoodWikiPage(p)
+          ) {
             return src;
           }
         }
@@ -149,21 +193,34 @@ async function resolveRealFoodImageUrl(query) {
     }
 
     if (!isCjk) {
-      // 2. Wikimedia Commons File Search
+      // 2. Wikimedia Commons File Search (strictly bitmap + food-verified metadata)
       try {
         const res = await fetchWithTimeout(
           `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
-            `${cand} food`
-          )}&gsrlimit=4&prop=imageinfo&iiprop=url&iiurlwidth=700&format=json`,
+            `${cand} food dish filetype:bitmap`
+          )}&gsrlimit=5&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=700&format=json`,
           {},
           4500
         );
         if (res.ok) {
           const data = await res.json();
-          for (const p of Object.values(data?.query?.pages || {})) {
+          const pages = Object.values(data?.query?.pages || {}).sort(
+            (a, b) => (a.index ?? 99) - (b.index ?? 99)
+          );
+          for (const p of pages) {
             const info = p?.imageinfo?.[0];
             const url = info?.thumburl || info?.url;
-            if (url && /\.(jpe?g|png|webp)(\?|$)/i.test(url) && !/logo|icon|map|flag/i.test(url)) {
+            const title = String(p?.title || '');
+            const cats = String(info?.extmetadata?.Categories?.value || '');
+            const imgDesc = String(info?.extmetadata?.ImageDescription?.value || '');
+            const metaText = `${title} ${cats} ${imgDesc}`;
+            if (
+              url &&
+              /\.(jpe?g|png|webp)(\?|$)/i.test(url) &&
+              !BAD_COMMONS_IMAGE_RE.test(url) &&
+              !BAD_COMMONS_IMAGE_RE.test(metaText) &&
+              FOOD_POSITIVE_RE.test(metaText)
+            ) {
               return url;
             }
           }
@@ -850,7 +907,9 @@ ${formatWeightedSignals(learned.events || [], favoriteRecipes)}
 Avoid ingredients: ${(prefs.avoidIngredients || []).join(', ') || 'None'}.
 ${lastRecipe ? `\nMost recent recipe discussed in chat:\n${JSON.stringify({ title: lastRecipe.title, servings: lastRecipe.servings, ingredients: lastRecipe.ingredients, steps: lastRecipe.steps.map((s) => s.instruction) })}` : ''}
 
-If the user reveals a NEW lasting taste preference, dietary habit, favorite swap, or kitchen constraint (e.g. "prefers oat milk", "likes drinks less sweet", "no oven") NOT already in Taste Memory, return a concise 1-line "memoryUpdate" string (under 10 words); otherwise null.
+MEMORY LEARNING RULE: Proactively capture a concise 1-line "memoryUpdate" (under 12 words, written in ${
+        isZh ? 'Simplified Chinese' : 'English'
+      }) whenever the user reveals ANY preference, dietary habit, dislike/avoidance, favorite cuisine/flavor, sweetness/salt/spice level, portion size, swap, or kitchen appliance (e.g. "不吃牛肉", "常用空气炸锅", "喜欢蒜香凉拌菜", "饮品偏爱微糖燕麦奶") that is NOT already in User's Taste Memory above. Only return null if the message has zero new preference or habit signal.
 
 Return STRICT valid JSON only (no markdown fences, no ** asterisks in replyText):
 {
@@ -1132,7 +1191,9 @@ Current recipe: ${JSON.stringify({
         steps: recipe.steps.map((s) => s.instruction),
       })}
 Answer any substitution ratio honestly based on real food chemistry (never blindly say yes if a swap won't work — explain why or add real compensations like starch/butter/foil tenting) and update the ingredients and steps accordingly (always include exact ingredient amounts inline inside each step so the cook never has to scroll back up).
-If the user reveals a lasting preference, equipment limit (e.g. "air fryer min temp 300F"), or favorite swap, include a concise 1-line "memoryUpdate"; otherwise null.
+MEMORY LEARNING RULE: Whenever this edit or feedback reveals ANY preference, dietary limit, seasoning/sweetness preference, swap, or appliance detail (e.g. "偏爱少盐少油", "空气炸锅15分钟需盖锡纸") not already in Taste Memory, include a concise 1-line "memoryUpdate" in ${
+        isZh ? 'Simplified Chinese' : 'English'
+      }; otherwise null.
 Return STRICT valid JSON only (no ** asterisks):
 {"replyText":"...","memoryUpdate":null,"shouldUpdate":true,"recipe":{"title":"...","servings":2,"ingredients":[{"name":"...","amount":"..."}],"steps":[{"instruction":"..."}]}}`;
 

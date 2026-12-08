@@ -1,4 +1,4 @@
-import { IngredientCategory, IngredientItem } from '../types/recipe';
+import { GroceryItem, IngredientCategory, IngredientItem } from '../types/recipe';
 
 export interface TechniqueTip {
   term: string;
@@ -530,41 +530,244 @@ export function injectIngredientAmountsIntoStep(
 export function categorizeIngredient(name: string): IngredientCategory {
   const lower = name.toLowerCase();
   if (
-    /(chicken|beef|pork|salmon|shrimp|tuna|tofu|turkey|bacon|sausage|steak|lamb|fish|ham|tempeh|chickpea|lentil|black bean)/.test(
+    /(chicken|beef|pork|salmon|shrimp|tuna|tofu|turkey|bacon|sausage|steak|lamb|fish|ham|tempeh|chickpea|lentil|black bean|五花肉|猪肉|猪排|排骨|鸡|鸭|牛|羊|鱼|虾|蟹|贝|豆腐|培根|火腿|香肠|肉末|肉丝|肉丁|三文鱼)/.test(
       lower
     )
   ) {
     return 'Protein';
   }
   if (
-    /(egg|milk|butter|cheese|parmesan|cheddar|mozzarella|yogurt|cream|feta|ricotta|sour cream)/.test(
+    /(egg|milk|butter|cheese|parmesan|cheddar|mozzarella|yogurt|cream|feta|ricotta|sour cream|蛋|牛奶|鲜奶|燕麦奶|椰奶|酸奶|奶油|芝士|奶酪|黄油|炼乳)/.test(
       lower
     )
   ) {
     return 'Dairy & Eggs';
   }
   if (
-    /(tomato|onion|garlic|spinach|broccoli|carrot|pepper|avocado|lemon|lime|cilantro|basil|parsley|scallion|green onion|mushroom|zucchini|potato|lettuce|cucumber|ginger|cabbage|corn|pea|berry|banana|apple|jalapeno|kale|celery)/.test(
+    /(tomato|onion|garlic|spinach|broccoli|carrot|pepper|avocado|lemon|lime|cilantro|basil|parsley|scallion|green onion|mushroom|zucchini|potato|lettuce|cucumber|ginger|cabbage|corn|pea|berry|banana|apple|jalapeno|kale|celery|黄瓜|大蒜|蒜|生姜|姜|葱|洋葱|红葱头|番茄|西红柿|土豆|茄子|青椒|红椒|辣椒|小米辣|香菜|西兰花|青菜|生菜|白菜|胡萝卜|香菇|蘑菇|金针菇|柠檬|草莓|芒果|牛油果|蓝莓|苹果|香蕉)/.test(
       lower
     )
   ) {
     return 'Produce';
   }
   if (
-    /(salt|pepper|paprika|cumin|oregano|thyme|chili|soy sauce|vinegar|sesame oil|olive oil|honey|maple|mustard|sriracha|mayo|ketchup|curry|cinnamon|garam|fish sauce|oyster sauce|sauce|spice|herb|red pepper flake)/.test(
+    /(salt|pepper|paprika|cumin|oregano|thyme|chili|soy sauce|vinegar|sesame oil|olive oil|honey|maple|mustard|sriracha|mayo|ketchup|curry|cinnamon|garam|fish sauce|oyster sauce|sauce|spice|herb|red pepper flake|酱油|生抽|老抽|蚝油|料酒|米酒|醋|陈醋|米醋|香油|芝麻油|花椒|八角|桂皮|五香粉|胡椒|盐|味精|鸡精|豆瓣酱|甜面酱|辣椒油|辣椒粉|咖喱|蜂蜜|糖浆|芝麻)/.test(
       lower
     )
   ) {
     return 'Spices & Sauces';
   }
   if (
-    /(pasta|spaghetti|noodle|rice|bread|tortilla|flour|oat|quinoa|broth|stock|coconut milk|bean|sugar|oil|panko|breadcrumb|peanut butter|almond|walnut|ramen)/.test(
+    /(pasta|spaghetti|noodle|rice|bread|tortilla|flour|oat|quinoa|broth|stock|coconut milk|bean|sugar|oil|panko|breadcrumb|peanut butter|almond|walnut|ramen|米|大米|糯米|面粉|面条|意面|河粉|粉丝|面包|吐司|燕麦|冰糖|白糖|砂糖|红糖|食用油|植物油|花生油|玉米油|淀粉|生粉|抹茶粉|可可粉|茶叶|咖啡|珍珠|花生|核桃|杏仁|高汤)/.test(
       lower
     )
   ) {
     return 'Pantry';
   }
   return 'Other';
+}
+
+const ZH_CANONICAL_SYNONYMS: Array<[RegExp, string]> = [
+  [/^(?:大蒜|蒜瓣|蒜末|蒜蓉|蒜片|蒜头|蒜泥|拍蒜|切蒜|蒜)$/, '大蒜'],
+  [/^(?:生姜|老姜|嫩姜|姜片|姜丝|姜末|姜蓉|姜)$/, '生姜'],
+  [/^(?:小葱|青葱|香葱|大葱|葱花|葱段|葱丝|葱白|葱)$/, '葱'],
+  [/^(?:红葱头|红葱酥|油葱酥|干葱头)$/, '红葱头'],
+  [/^(?:小米辣|小米椒|小红椒|朝天椒)$/, '小米辣'],
+  [/^(?:白砂糖|细砂糖|白糖|砂糖)$/, '白砂糖'],
+  [/^(?:无盐黄油|有盐黄油|黄油)$/, '黄油'],
+  [/^(?:动物淡奶油|鲜奶油|淡奶油|稀奶油)$/, '淡奶油'],
+  [/^(?:食用油|植物油|炒菜油|玉米油|葵花籽油)$/, '食用油'],
+  [/^(?:全蛋|鸡蛋|大号鸡蛋|土鸡蛋)$/, '鸡蛋'],
+  [/^(?:香油|芝麻香油|麻油|芝麻油)$/, '香油'],
+  [/^(?:黄瓜|青瓜|小黄瓜|水果黄瓜)$/, '黄瓜'],
+  [/^(?:番茄|西红柿)$/, '番茄'],
+  [/^(?:土豆|马铃薯)$/, '土豆'],
+];
+
+const EN_CANONICAL_SYNONYMS: Array<[RegExp, string]> = [
+  [/^(?:fresh\s+|minced\s+|chopped\s+|crushed\s+|grated\s+|sliced\s+)?garlic(?:\s+cloves?|\s+bulbs?|\s+heads?)?$/i, 'garlic'],
+  [/^cloves?\s+of\s+garlic$/i, 'garlic'],
+  [/^(?:fresh\s+|minced\s+|grated\s+|sliced\s+)?ginger(?:\s+root)?$/i, 'ginger'],
+  [/^(?:green\s+onions?|spring\s+onions?|scallions?)$/i, 'scallions'],
+  [/^(?:unsalted\s+|salted\s+)?butter$/i, 'butter'],
+  [/^(?:granulated\s+|white\s+|caster\s+)?sugar$/i, 'sugar'],
+  [/^(?:large\s+|medium\s+|whole\s+)?eggs?$/i, 'eggs'],
+  [/^(?:heavy\s+|whipping\s+)?heavy\s+cream$/i, 'heavy cream'],
+  [/^(?:english\s+|persian\s+|fresh\s+)?cucumbers?$/i, 'cucumber'],
+];
+
+/**
+ * Computes a canonical key so duplicates like "大蒜（切末）" & "蒜瓣" or "Garlic cloves" & "Minced garlic" merge cleanly.
+ */
+export function canonicalIngredientKey(name: string): string {
+  const base = String(name || '')
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/[,，].*$/, '')
+    .trim();
+  if (!base) return '';
+
+  if (/[\u4e00-\u9fff]/.test(base)) {
+    const cleanedZh = base
+      .replace(/^(?:新鲜|适量|少许|切碎|切末|切片|切丝|切丁|拍碎|去皮|去籽|常温|室温|软化|融化|冰镇)+/, '')
+      .replace(/(?:切碎|切末|切片|切丝|切丁|拍碎|去皮|去籽|末|片|丝|丁|段|块)$/, (m) =>
+        // Keep suffixes when stripping would leave a 1-char generic word unless it's 蒜/姜/葱
+        base.length - m.length >= 2 || /^[蒜姜葱]/.test(base) ? '' : m
+      )
+      .trim();
+    const target = cleanedZh || base;
+    for (const [re, canon] of ZH_CANONICAL_SYNONYMS) {
+      if (re.test(target) || re.test(base)) return canon;
+    }
+    return target;
+  }
+
+  const lower = base.toLowerCase().replace(/\s+/g, ' ').trim();
+  for (const [re, canon] of EN_CANONICAL_SYNONYMS) {
+    if (re.test(lower)) return canon;
+  }
+  const stripped = lower
+    .replace(
+      /\b(fresh|minced|chopped|crushed|diced|sliced|grated|peeled|seeded|melted|softened|large|medium|small|whole|optional)\b/g,
+      ''
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+  const finalEn = stripped || lower;
+  for (const [re, canon] of EN_CANONICAL_SYNONYMS) {
+    if (re.test(finalEn)) return canon;
+  }
+  return finalEn;
+}
+
+function parseLeadingAmount(raw: string): { num: number; unit: string } | null {
+  const s = raw.trim();
+  if (!s) return null;
+  const fracMatch = s.match(/^(\d+)\s*\/\s*(\d+)\s*(.*)$/);
+  if (fracMatch) {
+    const denom = parseFloat(fracMatch[2]);
+    if (denom > 0) {
+      return { num: parseFloat(fracMatch[1]) / denom, unit: fracMatch[3].trim() };
+    }
+  }
+  const numMatch = s.match(/^(\d+(?:\.\d+)?)\s*(.*)$/);
+  if (numMatch) {
+    return { num: parseFloat(numMatch[1]), unit: numMatch[2].trim() };
+  }
+  return null;
+}
+
+function normalizeUnitForMerge(unit: string): string {
+  const u = unit.trim().toLowerCase();
+  if (/^(?:clove|cloves)$/.test(u)) return 'cloves';
+  if (/^(?:tbsp|tablespoon|tablespoons)$/.test(u)) return 'tbsp';
+  if (/^(?:tsp|teaspoon|teaspoons)$/.test(u)) return 'tsp';
+  if (/^(?:cup|cups)$/.test(u)) return 'cups';
+  if (/^(?:g|gram|grams|克)$/.test(u)) return u === '克' ? '克' : 'g';
+  if (/^(?:ml|毫升)$/.test(u)) return u === '毫升' ? '毫升' : 'ml';
+  if (/^(?:汤匙|湯匙|大勺)$/.test(u)) return '汤匙';
+  if (/^(?:茶匙|小勺)$/.test(u)) return '茶匙';
+  return u;
+}
+
+export function combineGroceryAmounts(a?: string, b?: string): string | undefined {
+  const sa = String(a || '').trim();
+  const sb = String(b || '').trim();
+  if (!sa) return sb || undefined;
+  if (!sb) return sa;
+  if (sa.toLowerCase() === sb.toLowerCase()) return sa;
+
+  const pa = parseLeadingAmount(sa);
+  const pb = parseLeadingAmount(sb);
+  if (pa && pb) {
+    const ua = normalizeUnitForMerge(pa.unit);
+    const ub = normalizeUnitForMerge(pb.unit);
+    if (ua === ub) {
+      const sum = Number((pa.num + pb.num).toFixed(2));
+      const numStr = Number.isInteger(sum) ? String(sum) : String(sum).replace(/\.?0+$/, '');
+      const displayUnit = pa.unit || pb.unit;
+      if (!displayUnit) return numStr;
+      return /[\u4e00-\u9fff]/.test(displayUnit) || /^[a-z]{1,2}$/i.test(displayUnit)
+        ? `${numStr}${displayUnit}`
+        : `${numStr} ${displayUnit}`;
+    }
+  }
+
+  // Avoid duplicate clauses if already combined
+  const parts = sa.split(/\s*\+\s*/);
+  if (parts.some((p) => p.toLowerCase() === sb.toLowerCase())) return sa;
+  return `${sa} + ${sb}`;
+}
+
+function mergeRecipeSources(a?: string, b?: string): string | undefined {
+  const parts = [a, b]
+    .filter(Boolean)
+    .flatMap((s) => String(s).split(/\s*·\s*/))
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const unique = Array.from(new Set(parts));
+  return unique.length > 0 ? unique.join(' · ') : undefined;
+}
+
+/**
+ * Merges incoming grocery items into existing ones using canonical ingredient keys
+ * and also deduplicates any already-duplicated rows (e.g. "大蒜" + "蒜瓣" -> one merged "大蒜" row).
+ */
+export function mergeGroceryList(
+  existing: GroceryItem[],
+  incoming: GroceryItem[] = []
+): { merged: GroceryItem[]; addedCount: number; mergedCount: number } {
+  const byKey = new Map<string, GroceryItem>();
+  const orderedKeys: string[] = [];
+
+  const upsert = (item: GroceryItem, isIncoming: boolean): 'added' | 'merged' => {
+    const key = canonicalIngredientKey(item.name) || item.name.trim().toLowerCase();
+    const prev = byKey.get(key);
+    if (!prev) {
+      const displayName = /[\u4e00-\u9fff]/.test(item.name)
+        ? key.length >= 2 && ZH_CANONICAL_SYNONYMS.some(([, c]) => c === key)
+          ? key
+          : item.name.replace(/[（(][^）)]*[）)]/g, '').trim() || item.name
+        : item.name.replace(/\([^)]*\)/g, '').trim() || item.name;
+      byKey.set(key, {
+        ...item,
+        name: displayName,
+        category:
+          item.category && item.category !== 'Other'
+            ? item.category
+            : categorizeIngredient(displayName),
+      });
+      orderedKeys.push(key);
+      return 'added';
+    }
+    byKey.set(key, {
+      ...prev,
+      amount: combineGroceryAmounts(prev.amount, item.amount),
+      fromRecipeTitle: mergeRecipeSources(prev.fromRecipeTitle, item.fromRecipeTitle),
+      checked: isIncoming ? false : prev.checked && item.checked,
+      category:
+        prev.category && prev.category !== 'Other'
+          ? prev.category
+          : categorizeIngredient(prev.name),
+    });
+    return 'merged';
+  };
+
+  for (const item of existing) {
+    upsert(item, false);
+  }
+  let addedCount = 0;
+  let mergedCount = 0;
+  for (const item of incoming) {
+    const status = upsert(item, true);
+    if (status === 'added') addedCount += 1;
+    else mergedCount += 1;
+  }
+
+  return {
+    merged: orderedKeys.map((k) => byKey.get(k)!),
+    addedCount,
+    mergedCount,
+  };
 }
 
 export function parseIsoDurationMinutes(iso?: string): number | undefined {

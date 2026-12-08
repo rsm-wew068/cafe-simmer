@@ -27,6 +27,7 @@ import {
   detectTimerFromText,
 } from '../data/cookingGlossary';
 import { editRecipeWithLlm } from '../services/llmRecipeService';
+import { resolveRealFoodImageUrl } from '../services/foodImageService';
 import { getT } from '../i18n/translations';
 import { COLORS, FONTS, RADIUS, SHADOW, SPACING } from '../theme/theme';
 
@@ -42,6 +43,7 @@ interface RecipeDetailModalProps {
   onMarkMade?: (recipe: Recipe) => void;
   onUpdateRecipe: (updated: Recipe) => void;
   onRecordRecipeEdit: (recipe: Recipe, editMessage: string) => void;
+  onSaveKitchenMemory?: (memoryLine: string) => void;
   onStartCookMode: (recipe: Recipe) => void;
   onAddIngredientsToGroceries: (items: IngredientItem[], recipeTitle: string) => void;
 }
@@ -75,6 +77,7 @@ export function RecipeDetailModal({
   onMarkMade,
   onUpdateRecipe,
   onRecordRecipeEdit,
+  onSaveKitchenMemory,
   onStartCookMode,
   onAddIngredientsToGroceries,
 }: RecipeDetailModalProps) {
@@ -84,6 +87,7 @@ export function RecipeDetailModal({
   const [scale, setScale] = useState(1);
   const [addedBanner, setAddedBanner] = useState(false);
   const [checkedIngs, setCheckedIngs] = useState<Record<number, boolean>>({});
+  const [refreshingPhoto, setRefreshingPhoto] = useState(false);
 
   // Interactive Chatbot Editor state
   const [showChatEditor, setShowChatEditor] = useState(false);
@@ -186,6 +190,9 @@ export function RecipeDetailModal({
       if (result.updatedRecipe) {
         onUpdateRecipe(result.updatedRecipe);
       }
+      if (result.memoryUpdate && onSaveKitchenMemory) {
+        onSaveKitchenMemory(result.memoryUpdate);
+      }
       onRecordRecipeEdit(result.updatedRecipe || recipe, text);
     } catch (err) {
       setChatHistory((prev) => [
@@ -210,6 +217,22 @@ export function RecipeDetailModal({
     setAddedBanner(true);
     setTimeout(() => setAddedBanner(false), 2400);
   };
+
+  const handleRefreshPhoto = async () => {
+    if (refreshingPhoto) return;
+    setRefreshingPhoto(true);
+    try {
+      const freshUrl = await resolveRealFoodImageUrl(recipe.title);
+      onUpdateRecipe({
+        ...recipe,
+        imageUrl: freshUrl || undefined,
+      });
+    } finally {
+      setRefreshingPhoto(false);
+    }
+  };
+
+  const isSweetOrDrink = recipe.mealType === 'Drink' || recipe.mealType === 'Dessert';
 
   return (
     <Modal visible={Boolean(recipe)} animationType="slide" presentationStyle="pageSheet">
@@ -305,6 +328,21 @@ export function RecipeDetailModal({
                     />
                   </View>
                 )}
+                <TouchableOpacity
+                  style={styles.refreshPhotoBtn}
+                  onPress={handleRefreshPhoto}
+                  disabled={refreshingPhoto}
+                  activeOpacity={0.85}
+                >
+                  {refreshingPhoto ? (
+                    <ActivityIndicator size="small" color={COLORS.ink} />
+                  ) : (
+                    <Ionicons name="refresh-outline" size={13} color={COLORS.ink} />
+                  )}
+                  <Text style={styles.refreshPhotoText}>
+                    {isZh ? '刷新配图' : 'Fix Photo'}
+                  </Text>
+                </TouchableOpacity>
               </View>
 
               <Text style={styles.title}>{recipe.title}</Text>
@@ -550,18 +588,32 @@ export function RecipeDetailModal({
                 style={styles.quickSwapScroll}
                 contentContainerStyle={styles.quickSwapContent}
               >
-                {(isZh
+                {(isSweetOrDrink
+                  ? isZh
+                    ? [
+                        { label: '换燕麦奶', prompt: '把牛奶换成燕麦奶' },
+                        { label: '减半糖', prompt: '甜度减半，或者换少量蜂蜜' },
+                        { label: '更低卡', prompt: '改成更低卡轻盈的版本' },
+                        { label: '冰饮/冰感', prompt: '改成清爽冰饮或冰凉口感版本' },
+                      ]
+                    : [
+                        { label: 'Oat milk', prompt: 'Swap milk for oat milk' },
+                        { label: 'Half sugar', prompt: 'Cut sugar in half or swap with honey' },
+                        { label: 'Lighter', prompt: 'Make a lighter, lower-calorie version' },
+                        { label: 'Iced', prompt: 'Make an iced or chilled version' },
+                      ]
+                  : isZh
                   ? [
-                      { label: '换燕麦奶', prompt: '把牛奶换成燕麦奶' },
-                      { label: '减半糖', prompt: '甜度减半，或者换少量蜂蜜' },
-                      { label: '更低卡', prompt: '改成更低卡轻盈的版本' },
-                      { label: '冰饮/冰感', prompt: '改成清爽冰饮或冰凉口感版本' },
+                      { label: '少油清淡', prompt: '改成更少油清淡的版本' },
+                      { label: '少盐低钠', prompt: '减少盐和酱油用量，口感更清淡' },
+                      { label: '加点辣', prompt: '加一点香辣风味（如小米辣或辣椒油）' },
+                      { label: '改一人份', prompt: '改成刚好一人份的精准用量' },
                     ]
                   : [
-                      { label: 'Oat milk', prompt: 'Swap milk for oat milk' },
-                      { label: 'Half sugar', prompt: 'Cut sugar in half or swap with honey' },
-                      { label: 'Lighter', prompt: 'Make a lighter, lower-calorie version' },
-                      { label: 'Milder', prompt: 'Make it milder and gentler on the stomach' },
+                      { label: 'Less oil', prompt: 'Make a lighter version with less oil' },
+                      { label: 'Less salty', prompt: 'Reduce sodium/soy sauce for a lighter seasoning' },
+                      { label: 'Spicier', prompt: 'Add a nice spicy kick' },
+                      { label: 'Solo serving', prompt: 'Scale cleanly to 1 solo serving' },
                     ]
                 ).map((swap) => (
                   <TouchableOpacity
@@ -606,7 +658,23 @@ export function RecipeDetailModal({
               <View style={styles.ingCard}>
                 {recipe.ingredients.map((ing, idx) => {
                   const checked = Boolean(checkedIngs[idx]);
-                  return (
+                  const handleRefreshPhoto = async () => {
+    if (refreshingPhoto) return;
+    setRefreshingPhoto(true);
+    try {
+      const freshUrl = await resolveRealFoodImageUrl(recipe.title);
+      onUpdateRecipe({
+        ...recipe,
+        imageUrl: freshUrl || undefined,
+      });
+    } finally {
+      setRefreshingPhoto(false);
+    }
+  };
+
+  const isSweetOrDrink = recipe.mealType === 'Drink' || recipe.mealType === 'Dessert';
+
+  return (
                     <TouchableOpacity
                       key={`${ing.name}-${idx}`}
                       activeOpacity={0.75}
@@ -664,7 +732,23 @@ export function RecipeDetailModal({
                   recipe.ingredients,
                   (amt) => scaleAmount(amt, scale)
                 );
-                return (
+                const handleRefreshPhoto = async () => {
+    if (refreshingPhoto) return;
+    setRefreshingPhoto(true);
+    try {
+      const freshUrl = await resolveRealFoodImageUrl(recipe.title);
+      onUpdateRecipe({
+        ...recipe,
+        imageUrl: freshUrl || undefined,
+      });
+    } finally {
+      setRefreshingPhoto(false);
+    }
+  };
+
+  const isSweetOrDrink = recipe.mealType === 'Drink' || recipe.mealType === 'Dessert';
+
+  return (
                   <View key={i} style={styles.stepPreviewCard}>
                     <View style={styles.stepNumBadge}>
                       <Text style={styles.stepNumText}>{i + 1}</Text>
@@ -769,6 +853,7 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   content: { padding: SPACING.lg, paddingBottom: 30 },
   heroWrap: {
+    position: 'relative',
     height: 236,
     borderRadius: 2,
     borderWidth: 1.5,
@@ -777,6 +862,26 @@ const styles = StyleSheet.create({
     padding: 5,
     marginBottom: SPACING.md,
     ...SHADOW.card,
+  },
+  refreshPhotoBtn: {
+    position: 'absolute',
+    right: 12,
+    bottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(252,251,247,0.92)',
+    borderWidth: 1,
+    borderColor: COLORS.ink,
+    borderRadius: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  refreshPhotoText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.ink,
+    letterSpacing: 0.4,
   },
   heroImg: { width: '100%', height: '100%' },
   heroFallback: {

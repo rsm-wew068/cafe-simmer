@@ -24,7 +24,7 @@ import {
   UserPreferences,
 } from './src/types/recipe';
 import { BEGINNER_RECIPES } from './src/data/beginnerRecipes';
-import { categorizeIngredient } from './src/data/cookingGlossary';
+import { categorizeIngredient, mergeGroceryList } from './src/data/cookingGlossary';
 import { getT } from './src/i18n/translations';
 import {
   appendTasteEvent,
@@ -107,7 +107,11 @@ function MainApp() {
       setLikedIds(state.likedIds);
       setUserRecipes(state.userRecipes);
       setAiRecommendations(state.aiRecommendations);
-      setGroceries(state.groceries);
+      const { merged: dedupedGroceries } = mergeGroceryList(state.groceries);
+      setGroceries(dedupedGroceries);
+      if (dedupedGroceries.length !== state.groceries.length) {
+        saveGroceries(dedupedGroceries).catch(() => {});
+      }
       setCookedHistory(state.cookedHistory);
       setChatMessages(state.chatHistory);
       setHydrated(true);
@@ -352,9 +356,11 @@ function MainApp() {
 
     const cleanNote = inlineMemoryUpdate?.trim();
     if (cleanNote && cleanNote.length > 2) {
+      let addedMemory = false;
       setPreferences((prev) => {
         const existing = prev.tasteNotes?.trim() || '';
         if (existing.toLowerCase().includes(cleanNote.toLowerCase())) return prev;
+        addedMemory = true;
         const bullet = cleanNote.startsWith('•') ? cleanNote : `• ${cleanNote}`;
         const updated = {
           ...prev,
@@ -363,6 +369,13 @@ function MainApp() {
         savePreferences(updated).catch(() => {});
         return updated;
       });
+      if (addedMemory) {
+        showToast(
+          preferences.language === 'zh'
+            ? `已写入 AI 记忆：${cleanNote}`
+            : `Saved to AI Memory: ${cleanNote}`
+        );
+      }
     }
   };
 
@@ -565,42 +578,41 @@ function MainApp() {
     recipeTitle: string
   ) => {
     setGroceries((prev) => {
-      const existingNames = new Set(prev.map((g) => g.name.toLowerCase()));
-      const additions: GroceryItem[] = [];
-      for (const ing of items) {
-        if (!existingNames.has(ing.name.toLowerCase())) {
-          existingNames.add(ing.name.toLowerCase());
-          additions.push({
-            id: `groc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            name: ing.name,
-            amount: ing.amount,
-            category: ing.category || categorizeIngredient(ing.name),
-            checked: false,
-            fromRecipeTitle: recipeTitle,
-          });
-        }
-      }
-      const next = [...additions, ...prev];
-      saveGroceries(next).catch(() => {});
-      if (additions.length > 0) {
+      const incoming: GroceryItem[] = items.map((ing, idx) => ({
+        id: `groc-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        name: ing.name,
+        amount: ing.amount,
+        category:
+          ing.category && ing.category !== 'Other'
+            ? ing.category
+            : categorizeIngredient(ing.name),
+        checked: false,
+        fromRecipeTitle: recipeTitle,
+      }));
+      const { merged, addedCount, mergedCount } = mergeGroceryList(prev, incoming);
+      saveGroceries(merged).catch(() => {});
+      if (addedCount > 0 || mergedCount > 0) {
         showToast(
           preferences.language === 'zh'
-            ? `已添加 ${additions.length} 项到购物单`
-            : `Added ${additions.length} items to Groceries`
+            ? mergedCount > 0
+              ? `已添加 ${addedCount} 项、合并 ${mergedCount} 项同类食材`
+              : `已添加 ${addedCount} 项到购物单`
+            : mergedCount > 0
+            ? `Added ${addedCount} & merged ${mergedCount} matching items`
+            : `Added ${addedCount} items to Groceries`
         );
       }
-      return next;
+      return merged;
     });
   };
 
   const handleAddSingleGrocery = (name: string, category: IngredientCategory) => {
     setGroceries((prev) => {
-      const next: GroceryItem[] = [
+      const { merged } = mergeGroceryList(prev, [
         { id: `groc-${Date.now()}`, name, category, checked: false },
-        ...prev,
-      ];
-      saveGroceries(next).catch(() => {});
-      return next;
+      ]);
+      saveGroceries(merged).catch(() => {});
+      return merged;
     });
   };
 
@@ -865,6 +877,10 @@ function MainApp() {
         visible={showPrefs}
         preferences={preferences}
         learnedTaste={learnedTaste}
+        savedRecipeTitles={allRecipes
+          .filter((r) => savedIds.includes(r.id))
+          .map((r) => r.title)}
+        cookedHistory={cookedHistory}
         onSave={handleSavePreferences}
         onResetLearnedTaste={handleResetLearnedTaste}
         onResetEverything={handleResetEverything}
@@ -887,6 +903,7 @@ function MainApp() {
         onMarkMade={handleMarkCooked}
         onUpdateRecipe={handleUpdateRecipe}
         onRecordRecipeEdit={handleRecordRecipeEdit}
+        onSaveKitchenMemory={handleSaveKitchenMemory}
         onStartCookMode={handleStartCookMode}
         onAddIngredientsToGroceries={handleAddIngredientsToGroceries}
       />

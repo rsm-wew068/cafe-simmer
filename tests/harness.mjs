@@ -22,7 +22,11 @@ const {
   parseIsoDurationMinutes,
   matchIngredientsForStep,
   injectIngredientAmountsIntoStep,
+  mergeGroceryList,
 } = await import(`${OUT_DIR}/data/cookingGlossary.js`);
+const { isVerifiedFoodWikiPage, buildImageQueryCandidates } = await import(
+  `${OUT_DIR}/services/foodImageService.js`
+);
 const { TRANSLATIONS } = await import(`${OUT_DIR}/i18n/translations.js`);
 const {
   appendTasteEvent,
@@ -266,6 +270,60 @@ await test('For You recommendations exclude asked dishes and surface recommendat
   assert.ok(forYouSrc.includes('askedAndKnownTitles'), 'ForYouScreen must exclude asked/known dishes');
   assert.ok(forYouSrc.includes('recommendationReason={recipe.recommendationReason'), 'ForYouScreen must pass recommendationReason to RecipeCard');
   assert.ok(cardSrc.includes('reasonLabel'), 'RecipeCard must render distinct reasonLabel callout');
+});
+
+await test('Groceries merge duplicate garlic variants, photos reject biographies, and AI memory is wired', () => {
+  // ZH garlic variants merge into 1 row with combined amount
+  const zhRes = mergeGroceryList(
+    [
+      { id: '1', name: '大蒜（切末）', amount: '3瓣', category: 'Produce', checked: false, fromRecipeTitle: '台式卤肉饭' },
+      { id: '2', name: '蒜末', amount: '4瓣', category: 'Other', checked: false, fromRecipeTitle: '蒜香拍黄瓜' },
+    ],
+    []
+  );
+  assert.equal(zhRes.merged.length, 1);
+  assert.equal(zhRes.merged[0].name, '大蒜');
+  assert.equal(zhRes.merged[0].amount, '7瓣');
+  assert.equal(zhRes.merged[0].category, 'Produce');
+  assert.ok(zhRes.merged[0].fromRecipeTitle.includes('台式卤肉饭'));
+  assert.ok(zhRes.merged[0].fromRecipeTitle.includes('蒜香拍黄瓜'));
+
+  // EN garlic variants merge while garlic powder stays separate
+  const enRes = mergeGroceryList(
+    [{ id: '1', name: 'Garlic cloves', amount: '2 cloves', category: 'Produce', checked: false }],
+    [
+      { id: '2', name: 'Fresh garlic (minced)', amount: '3 cloves', category: 'Produce', checked: false },
+      { id: '3', name: 'Garlic powder', amount: '1 tsp', category: 'Spices & Sauces', checked: false },
+    ]
+  );
+  assert.equal(enRes.merged.length, 2);
+  assert.equal(enRes.merged[0].amount, '5 cloves');
+  assert.equal(enRes.merged[1].name, 'Garlic powder');
+
+  // Food-only Wikipedia filter rejects human biographies & accepts dishes
+  assert.equal(
+    isVerifiedFoodWikiPage({
+      title: 'Some Teenager',
+      description: 'American YouTuber and actor (born 2005)',
+      extract: 'He spoke at a conference wearing a jacket.',
+    }),
+    false
+  );
+  assert.equal(
+    isVerifiedFoodWikiPage({
+      title: 'Pai huanggua',
+      description: 'Chinese smashed cucumber salad dish',
+      extract: 'Pai huanggua is a popular cold appetizer made with smashed cucumber and garlic.',
+    }),
+    true
+  );
+  assert.ok(buildImageQueryCandidates('蒜香拍黄瓜').includes('smashed cucumber salad'));
+
+  // RecipeDetailModal & PreferencesModal AI memory wiring
+  const detailSrc = fs.readFileSync(path.join(ROOT, 'src/components/RecipeDetailModal.tsx'), 'utf8');
+  const prefsSrc = fs.readFileSync(path.join(ROOT, 'src/components/PreferencesModal.tsx'), 'utf8');
+  assert.ok(detailSrc.includes('result.memoryUpdate && onSaveKitchenMemory'), 'RecipeDetailModal must save memoryUpdate');
+  assert.ok(prefsSrc.includes('autoFillMemoryFromActivity'), 'PreferencesModal must expose activity-to-memory summary');
 });
 
 fs.rmSync(OUT_DIR, { recursive: true, force: true });

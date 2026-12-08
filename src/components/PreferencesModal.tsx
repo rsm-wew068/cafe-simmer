@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import {
+  CookedEntry,
   LearnedTasteProfile,
   UserPreferences,
 } from '../types/recipe';
@@ -25,6 +26,8 @@ interface PreferencesModalProps {
   visible: boolean;
   preferences: UserPreferences;
   learnedTaste: LearnedTasteProfile;
+  savedRecipeTitles?: string[];
+  cookedHistory?: CookedEntry[];
   onSave: (prefs: UserPreferences) => void;
   onResetLearnedTaste: () => void;
   onResetEverything: () => void;
@@ -48,6 +51,8 @@ export function PreferencesModal({
   visible,
   preferences,
   learnedTaste,
+  savedRecipeTitles = [],
+  cookedHistory = [],
   onSave,
   onResetLearnedTaste,
   onResetEverything,
@@ -83,6 +88,78 @@ export function PreferencesModal({
       setConfirmResetAll(false);
     }
   }, [visible, preferences]);
+
+  const recentAsks = Array.from(
+    new Set(
+      (learnedTaste.events || [])
+        .filter((e) => e.kind === 'chat_ask')
+        .map((e) => e.summary.trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 6);
+
+  const recentEditsAndNotes = Array.from(
+    new Set([
+      ...(learnedTaste.events || [])
+        .filter((e) => e.kind === 'recipe_edit')
+        .map((e) => e.summary.trim()),
+      ...cookedHistory
+        .filter((c) => c.note?.trim())
+        .map((c) => `${c.recipeTitle}: ${c.note!.trim()}`),
+    ])
+  ).slice(0, 5);
+
+  const hasAnyLearnedSignals =
+    learnedTaste.likedRecipeTitles.length > 0 ||
+    savedRecipeTitles.length > 0 ||
+    recentAsks.length > 0 ||
+    recentEditsAndNotes.length > 0 ||
+    cookedHistory.length > 0 ||
+    avoidText.trim().length > 0;
+
+  const autoFillMemoryFromActivity = () => {
+    const lines: string[] = [];
+    const avoids = avoidText
+      .split(/[,，]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (avoids.length > 0) {
+      lines.push(isZh ? `忌口食材：${avoids.join('、')}` : `Avoids: ${avoids.join(', ')}`);
+    }
+    const favoritePool = Array.from(
+      new Set([...learnedTaste.likedRecipeTitles, ...savedRecipeTitles])
+    ).slice(0, 5);
+    if (favoritePool.length > 0) {
+      lines.push(
+        isZh
+          ? `喜欢的菜式方向：${favoritePool.join('、')}`
+          : `Enjoyed/saved dishes: ${favoritePool.join(', ')}`
+      );
+    }
+    if (recentAsks.length > 0) {
+      lines.push(
+        isZh
+          ? `近期想吃/常问：${recentAsks.slice(0, 4).join('、')}`
+          : `Recent cravings: ${recentAsks.slice(0, 4).join(', ')}`
+      );
+    }
+    if (recentEditsAndNotes.length > 0) {
+      lines.push(
+        isZh
+          ? `烹饪偏好与复盘：${recentEditsAndNotes.slice(0, 2).join('；')}`
+          : `Cooking feedback: ${recentEditsAndNotes.slice(0, 2).join('; ')}`
+      );
+    }
+    if (lines.length === 0) return;
+    setTasteNotes((prev) => {
+      const existing = prev.trim();
+      const additions = lines
+        .filter((l) => !existing.toLowerCase().includes(l.toLowerCase()))
+        .map((l) => `• ${l}`);
+      if (additions.length === 0) return prev;
+      return existing ? `${existing}\n${additions.join('\n')}` : additions.join('\n');
+    });
+  };
 
   const appendVibe = (label: string) => {
     setTasteNotes((prev) => {
@@ -134,9 +211,23 @@ export function PreferencesModal({
           showsVerticalScrollIndicator={false}
         >
           {/* Agent Taste Memory (self-updating + user-editable!) */}
-          <Text style={styles.label}>
-            {isZh ? 'AI 口味记忆（对话自动记录 · 可随时编辑）' : 'Agent Taste Memory (Auto-Learned & Editable)'}
-          </Text>
+          <View style={styles.memoryHeaderRow}>
+            <Text style={[styles.label, { flex: 1, marginTop: 10 }]}>
+              {isZh ? 'AI 口味记忆（对话自动记录 · 可随时编辑）' : 'Agent Taste Memory (Auto-Learned & Editable)'}
+            </Text>
+            {hasAnyLearnedSignals ? (
+              <TouchableOpacity
+                style={styles.autoFillBtn}
+                onPress={autoFillMemoryFromActivity}
+                activeOpacity={0.82}
+              >
+                <Ionicons name="sparkles-outline" size={12} color={COLORS.terracotta} />
+                <Text style={styles.autoFillText}>
+                  {isZh ? '从记录提炼' : 'Auto-fill'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
           <Text style={styles.hint}>
             {isZh
               ? '就像 AI 助手的记忆一样：你在聊天或改菜谱时提到的习惯（比如「喜欢燕麦奶」「不要太甜」）会自动记在这里，你也可以随时修改或删除。'
@@ -182,17 +273,17 @@ export function PreferencesModal({
             onChangeText={setAvoidText}
           />
 
-          {/* Recipes Learned From Your Likes */}
+          {/* Everything AI Learned From Your Activity (Likes, Saves, Asks, Edits & Journal) */}
           <View style={styles.learnedCard}>
             <View style={styles.learnedHeader}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.learnedTitle}>
-                  {isZh ? '系统记住的你喜欢的菜谱' : 'What I Learned From Your Likes'}
+                  {isZh ? 'AI 已记住的你的互动记忆' : 'What AI Learned From Your Activity'}
                 </Text>
                 <Text style={styles.hint}>
                   {isZh
-                    ? '每当你做完一道菜并点喜欢，推荐系统就会参考它来发掘相似风味的新食谱。'
-                    : 'Whenever you like a recipe, For You uses those dishes to discover fresh recipes with a similar vibe.'}
+                    ? '你问过的菜、收藏、喜欢、改动和复盘笔记，都会被 AI 记住用来做推荐与调整。'
+                    : 'Your asks, saved dishes, likes, edits, and journal notes all guide future chats and For You picks.'}
                 </Text>
               </View>
               {learnedTaste.likedRecipeTitles.length > 0 ||
@@ -209,15 +300,67 @@ export function PreferencesModal({
               ) : null}
             </View>
 
-            {learnedTaste.likedRecipeTitles.length === 0 ? (
+            {!hasAnyLearnedSignals ? (
               <Text style={styles.emptyLearned}>{t.noLearnedYet}</Text>
             ) : (
-              <View style={styles.rowWrap}>
-                {learnedTaste.likedRecipeTitles.map((title) => (
-                  <View key={title} style={styles.likedPill}>
-                    <Text style={styles.likedPillText}>{title}</Text>
+              <View style={{ gap: 8 }}>
+                {learnedTaste.likedRecipeTitles.length > 0 ? (
+                  <View>
+                    <Text style={styles.signalSubLabel}>
+                      {isZh ? '喜欢的菜谱' : 'LIKED'}
+                    </Text>
+                    <View style={styles.rowWrap}>
+                      {learnedTaste.likedRecipeTitles.map((title) => (
+                        <View key={`lk-${title}`} style={styles.likedPill}>
+                          <Text style={styles.likedPillText}>{title}</Text>
+                        </View>
+                      ))}
+                    </View>
                   </View>
-                ))}
+                ) : null}
+
+                {savedRecipeTitles.length > 0 ? (
+                  <View>
+                    <Text style={styles.signalSubLabel}>
+                      {isZh ? '已收藏的菜谱' : 'SAVED'}
+                    </Text>
+                    <View style={styles.rowWrap}>
+                      {savedRecipeTitles.slice(0, 8).map((title) => (
+                        <View key={`sv-${title}`} style={styles.savedPill}>
+                          <Text style={styles.savedPillText}>{title}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                ) : null}
+
+                {recentAsks.length > 0 ? (
+                  <View>
+                    <Text style={styles.signalSubLabel}>
+                      {isZh ? '近期问过' : 'RECENT ASKS'}
+                    </Text>
+                    <View style={styles.rowWrap}>
+                      {recentAsks.map((ask) => (
+                        <View key={`ask-${ask}`} style={styles.askPill}>
+                          <Text style={styles.askPillText}>{ask}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                ) : null}
+
+                {recentEditsAndNotes.length > 0 ? (
+                  <View>
+                    <Text style={styles.signalSubLabel}>
+                      {isZh ? '菜谱调整与复盘' : 'EDITS & JOURNAL NOTES'}
+                    </Text>
+                    {recentEditsAndNotes.map((line, idx) => (
+                      <Text key={`ed-${idx}`} style={styles.editNoteLine}>
+                        • {line}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
               </View>
             )}
           </View>
@@ -455,6 +598,61 @@ const styles = StyleSheet.create({
     borderRadius: 2,
   },
   likedPillText: { fontSize: 12, fontWeight: '600', color: COLORS.terracottaDark },
+  memoryHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  autoFillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    backgroundColor: COLORS.terracottaSoft,
+    borderWidth: 1,
+    borderColor: COLORS.roseGold,
+    borderRadius: 2,
+    marginTop: 6,
+  },
+  autoFillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.terracotta,
+  },
+  signalSubLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.9,
+    color: COLORS.inkMuted,
+    marginBottom: 4,
+  },
+  savedPill: {
+    backgroundColor: COLORS.bgWarm,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 2,
+  },
+  savedPillText: { fontSize: 12, fontWeight: '600', color: COLORS.ink },
+  askPill: {
+    backgroundColor: COLORS.basilSoft,
+    borderWidth: 1,
+    borderColor: COLORS.matchaBorder,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 2,
+  },
+  askPillText: { fontSize: 12, fontWeight: '600', color: COLORS.basil },
+  editNoteLine: {
+    fontFamily: FONTS.serif,
+    fontSize: 12,
+    lineHeight: 18,
+    color: COLORS.inkSecondary,
+    marginBottom: 2,
+  },
   chip: {
     backgroundColor: COLORS.surface,
     borderWidth: 1,
