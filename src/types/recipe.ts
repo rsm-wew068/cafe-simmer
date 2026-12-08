@@ -135,6 +135,7 @@ export interface CookedEntry {
   recipeTitle: string;
   emoji: string;
   cookedAt: number;
+  photoUri?: string;
 }
 
 export interface RecipeRecommendationReason {

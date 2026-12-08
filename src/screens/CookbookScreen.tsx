@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Alert,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import {
   CookedEntry,
@@ -39,6 +42,7 @@ interface CookbookScreenProps {
   onToggleSave: (recipe: Recipe) => void;
   onToggleLike: (recipe: Recipe) => void;
   onAddCustomRecipe: (recipe: Recipe) => void;
+  onUpdateJournalPhoto?: (recipeId: string, photoUri: string) => void;
 }
 
 type SubTab = 'saved' | 'liked' | 'made' | 'mine';
@@ -68,6 +72,7 @@ export function CookbookScreen({
   onToggleSave,
   onToggleLike,
   onAddCustomRecipe,
+  onUpdateJournalPhoto,
 }: CookbookScreenProps) {
   const t = getT(preferences.language);
   const isZh = preferences.language === 'zh';
@@ -95,9 +100,17 @@ export function CookbookScreen({
   const madeRecipes = useMemo(() => {
     const byId = new Map(allRecipes.map((r) => [r.id, r]));
     const countMap = new Map<string, number>();
+    const photoMap = new Map<string, string>();
+    const dateMap = new Map<string, number>();
     const orderedIds: string[] = [];
     for (const entry of cookedHistory) {
       countMap.set(entry.recipeId, (countMap.get(entry.recipeId) || 0) + 1);
+      if (entry.photoUri && !photoMap.has(entry.recipeId)) {
+        photoMap.set(entry.recipeId, entry.photoUri);
+      }
+      if (!dateMap.has(entry.recipeId)) {
+        dateMap.set(entry.recipeId, entry.cookedAt);
+      }
       if (!orderedIds.includes(entry.recipeId)) {
         orderedIds.push(entry.recipeId);
       }
@@ -106,10 +119,95 @@ export function CookbookScreen({
       .map((id) => {
         const rec = byId.get(id);
         if (!rec) return null;
-        return { recipe: rec, count: countMap.get(id) || 1 };
+        return {
+          recipe: rec,
+          count: countMap.get(id) || 1,
+          photoUri: photoMap.get(id),
+          cookedAt: dateMap.get(id) || Date.now(),
+        };
       })
-      .filter((x): x is { recipe: Recipe; count: number } => Boolean(x));
+      .filter(
+        (
+          x
+        ): x is { recipe: Recipe; count: number; photoUri: string | undefined; cookedAt: number } =>
+          Boolean(x)
+      );
   }, [allRecipes, cookedHistory]);
+
+  const pickJournalPhoto = async (recipeId: string, source: 'camera' | 'library') => {
+    if (!onUpdateJournalPhoto) return;
+    try {
+      if (source === 'camera') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert(
+            isZh ? '需要相机权限' : 'Camera Permission Needed',
+            isZh
+              ? '请在 iPhone 设置中允许 Meow Café 使用相机。'
+              : 'Enable Camera access in iPhone Settings to take a dish photo.'
+          );
+          return;
+        }
+        const res = await ImagePicker.launchCameraAsync({
+          mediaTypes: ['images'],
+          quality: 0.45,
+          base64: true,
+        });
+        if (!res.canceled && res.assets?.[0]?.base64) {
+          onUpdateJournalPhoto(recipeId, `data:image/jpeg;base64,${res.assets[0].base64}`);
+        }
+      } else {
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert(
+            isZh ? '需要相册权限' : 'Photos Permission Needed',
+            isZh
+              ? '请在 iPhone 设置中允许 Meow Café 访问照片。'
+              : 'Enable Photos access in iPhone Settings to choose a dish photo.'
+          );
+          return;
+        }
+        const res = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          quality: 0.45,
+          base64: true,
+        });
+        if (!res.canceled && res.assets?.[0]?.base64) {
+          onUpdateJournalPhoto(recipeId, `data:image/jpeg;base64,${res.assets[0].base64}`);
+        }
+      }
+    } catch {
+      // ignore cancelled picker
+    }
+  };
+
+  const promptJournalPhoto = (recipeId: string) => {
+    if (Platform.OS === 'web') {
+      pickJournalPhoto(recipeId, 'library');
+      return;
+    }
+    Alert.alert(
+      isZh ? '上传成品照片' : 'Add Dish Photo',
+      isZh ? '选择拍照或从相册上传，将作为这张记录卡的封面图' : 'Choose a photo to feature on your Journal card',
+      [
+        { text: isZh ? '拍照' : 'Take Photo', onPress: () => pickJournalPhoto(recipeId, 'camera') },
+        { text: isZh ? '从相册选择' : 'Choose from Library', onPress: () => pickJournalPhoto(recipeId, 'library') },
+        { text: isZh ? '取消' : 'Cancel', style: 'cancel' },
+      ]
+    );
+  };
+
+  const formatJournalMeta = (cookedAt: number, count: number) => {
+    const d = new Date(cookedAt);
+    const dateStr = isZh
+      ? `${d.getMonth() + 1}月${d.getDate()}日`
+      : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    return count > 1
+      ? isZh
+        ? `${dateStr} · 做过 ${count} 次`
+        : `${dateStr} · ${count}×`
+      : dateStr;
+  };
 
   const myRecipes = useMemo(
     () =>
@@ -369,7 +467,7 @@ export function CookbookScreen({
           madeRecipes.length === 0 ? (
             <MenuCardFrame style={styles.emptyFrame} innerStyle={styles.emptyInner}>
               <View style={styles.emptyIconFrame}>
-                <Ionicons name="checkmark-circle-outline" size={20} color={COLORS.terracotta} />
+                <Ionicons name="journal-outline" size={20} color={COLORS.terracotta} />
               </View>
               <Text style={styles.emptyTitle}>{t.emptyMadeTitle}</Text>
               <OrnamentDivider style={{ width: '60%' }} />
@@ -380,55 +478,73 @@ export function CookbookScreen({
               <View style={styles.masonryCol}>
                 {madeRecipes
                   .filter((_, i) => i % 2 === 0)
-                  .map(({ recipe, count }, idx) => (
-                    <RecipeCard
-                      key={recipe.id}
-                      recipe={recipe}
-                      language={preferences.language}
-                      isSaved={savedIds.includes(recipe.id)}
-                      isLiked={likedIds.includes(recipe.id)}
-                      recommendationReason={
-                        count > 1
-                          ? isZh
-                            ? `做过 ${count} 次`
-                            : `Made ${count}×`
-                          : isZh
-                          ? '已做过'
-                          : 'Made'
-                      }
-                      variant="masonry"
-                      tall={idx % 2 === 0}
-                      onPress={() => onSelectRecipe(recipe)}
-                      onToggleSave={() => onToggleSave(recipe)}
-                      onToggleLike={() => onToggleLike(recipe)}
-                    />
+                  .map(({ recipe, count, photoUri, cookedAt }, idx) => (
+                    <View key={recipe.id} style={styles.journalCardWrap}>
+                      <RecipeCard
+                        recipe={photoUri ? { ...recipe, imageUrl: photoUri } : recipe}
+                        language={preferences.language}
+                        isSaved={savedIds.includes(recipe.id)}
+                        isLiked={likedIds.includes(recipe.id)}
+                        recommendationReason={formatJournalMeta(cookedAt, count)}
+                        variant="masonry"
+                        tall={idx % 2 === 0}
+                        onPress={() => onSelectRecipe(recipe)}
+                        onToggleSave={() => onToggleSave(recipe)}
+                        onToggleLike={() => onToggleLike(recipe)}
+                      />
+                      <TouchableOpacity
+                        style={styles.journalPhotoBtn}
+                        onPress={() => promptJournalPhoto(recipe.id)}
+                        activeOpacity={0.8}
+                      >
+                        <Ionicons name="camera-outline" size={13} color={COLORS.terracotta} />
+                        <Text style={styles.journalPhotoBtnText}>
+                          {photoUri
+                            ? isZh
+                              ? '更换成品照'
+                              : 'Change Photo'
+                            : isZh
+                            ? '上传我的成品照'
+                            : 'Add My Photo'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
                   ))}
               </View>
               <View style={styles.masonryCol}>
                 {madeRecipes
                   .filter((_, i) => i % 2 === 1)
-                  .map(({ recipe, count }, idx) => (
-                    <RecipeCard
-                      key={recipe.id}
-                      recipe={recipe}
-                      language={preferences.language}
-                      isSaved={savedIds.includes(recipe.id)}
-                      isLiked={likedIds.includes(recipe.id)}
-                      recommendationReason={
-                        count > 1
-                          ? isZh
-                            ? `做过 ${count} 次`
-                            : `Made ${count}×`
-                          : isZh
-                          ? '已做过'
-                          : 'Made'
-                      }
-                      variant="masonry"
-                      tall={idx % 2 === 1}
-                      onPress={() => onSelectRecipe(recipe)}
-                      onToggleSave={() => onToggleSave(recipe)}
-                      onToggleLike={() => onToggleLike(recipe)}
-                    />
+                  .map(({ recipe, count, photoUri, cookedAt }, idx) => (
+                    <View key={recipe.id} style={styles.journalCardWrap}>
+                      <RecipeCard
+                        recipe={photoUri ? { ...recipe, imageUrl: photoUri } : recipe}
+                        language={preferences.language}
+                        isSaved={savedIds.includes(recipe.id)}
+                        isLiked={likedIds.includes(recipe.id)}
+                        recommendationReason={formatJournalMeta(cookedAt, count)}
+                        variant="masonry"
+                        tall={idx % 2 === 1}
+                        onPress={() => onSelectRecipe(recipe)}
+                        onToggleSave={() => onToggleSave(recipe)}
+                        onToggleLike={() => onToggleLike(recipe)}
+                      />
+                      <TouchableOpacity
+                        style={styles.journalPhotoBtn}
+                        onPress={() => promptJournalPhoto(recipe.id)}
+                        activeOpacity={0.8}
+                      >
+                        <Ionicons name="camera-outline" size={13} color={COLORS.terracotta} />
+                        <Text style={styles.journalPhotoBtnText}>
+                          {photoUri
+                            ? isZh
+                              ? '更换成品照'
+                              : 'Change Photo'
+                            : isZh
+                            ? '上传我的成品照'
+                            : 'Add My Photo'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
                   ))}
               </View>
             </View>
@@ -672,6 +788,30 @@ const styles = StyleSheet.create({
   },
   masonryCol: {
     flex: 1,
+  },
+  journalCardWrap: {
+    marginBottom: 4,
+  },
+  journalPhotoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    marginTop: -6,
+    marginBottom: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.roseGold,
+    borderRadius: 2,
+  },
+  journalPhotoBtnText: {
+    fontFamily: FONTS.serif,
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.terracotta,
+    letterSpacing: 0.4,
   },
   emptyFrame: { ...SHADOW.card },
   emptyInner: { alignItems: 'center', paddingVertical: 22 },

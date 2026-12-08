@@ -45,6 +45,7 @@ interface CookModeModalProps {
   onClose: () => void;
   onMarkCooked: (recipe: Recipe) => void;
   onToggleLike: (recipe: Recipe) => void;
+  onUpdateJournalPhoto?: (recipeId: string, photoUri: string) => void;
   onSaveKitchenMemory?: (note: string) => void;
   onPatchRecipeStep?: (recipe: Recipe, stepIndex: number, newInstruction: string) => void;
 }
@@ -72,6 +73,7 @@ export function CookModeModal({
   onClose,
   onMarkCooked,
   onToggleLike,
+  onUpdateJournalPhoto,
   onSaveKitchenMemory,
   onPatchRecipeStep,
 }: CookModeModalProps) {
@@ -80,6 +82,7 @@ export function CookModeModal({
   const [stepIdx, setStepIdx] = useState(0);
   const [showIngredients, setShowIngredients] = useState(false);
   const [finished, setFinished] = useState(false);
+  const [finishedPhotoUri, setFinishedPhotoUri] = useState<string | null>(null);
 
   // Live Multimodal Photo Coach state
   const [showCoach, setShowCoach] = useState(false);
@@ -180,6 +183,7 @@ export function CookModeModal({
     if (recipe) {
       setStepIdx(0);
       setFinished(false);
+      setFinishedPhotoUri(null);
       setShowIngredients(false);
       setShowCoach(false);
       setCoachMessages([]);
@@ -480,13 +484,100 @@ export function CookModeModal({
 
         {finished ? (
           <View style={styles.celebrateWrap}>
-            <View style={{ marginBottom: SPACING.md }}>
-              <Ionicons name="checkmark-circle-outline" size={64} color={COLORS.roseGold} />
-            </View>
+            {finishedPhotoUri ? (
+              <Image
+                source={{ uri: finishedPhotoUri }}
+                style={{
+                  width: 170,
+                  height: 170,
+                  borderRadius: RADIUS.lg,
+                  borderWidth: 2,
+                  borderColor: COLORS.roseGold,
+                  marginBottom: SPACING.md,
+                }}
+                resizeMode="cover"
+              />
+            ) : (
+              <View style={{ marginBottom: SPACING.md }}>
+                <Ionicons name="checkmark-circle-outline" size={64} color={COLORS.roseGold} />
+              </View>
+            )}
             <Text style={styles.celebrateTitle}>{t.dishComplete}</Text>
             <Text style={styles.celebrateSub}>
               {recipe.title} — {t.didYouLikeIt}
             </Text>
+            {onUpdateJournalPhoto ? (
+              <TouchableOpacity
+                style={[
+                  styles.doneBtn,
+                  {
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 8,
+                    backgroundColor: 'rgba(197, 160, 89, 0.25)',
+                    borderWidth: 1,
+                    borderColor: COLORS.roseGold,
+                    marginBottom: 12,
+                  },
+                ]}
+                onPress={() => {
+                  const pickFinish = async (src: 'camera' | 'library') => {
+                    try {
+                      const perm =
+                        src === 'camera'
+                          ? await ImagePicker.requestCameraPermissionsAsync()
+                          : await ImagePicker.requestMediaLibraryPermissionsAsync();
+                      if (!perm.granted) return;
+                      const res =
+                        src === 'camera'
+                          ? await ImagePicker.launchCameraAsync({
+                              mediaTypes: ['images'],
+                              quality: 0.45,
+                              base64: true,
+                            })
+                          : await ImagePicker.launchImageLibraryAsync({
+                              mediaTypes: ['images'],
+                              quality: 0.45,
+                              base64: true,
+                            });
+                      if (!res.canceled && res.assets?.[0]?.base64) {
+                        const uri = `data:image/jpeg;base64,${res.assets[0].base64}`;
+                        setFinishedPhotoUri(uri);
+                        onUpdateJournalPhoto(recipe.id, uri);
+                      }
+                    } catch {
+                      // ignore
+                    }
+                  };
+                  if (Platform.OS === 'web') {
+                    pickFinish('library');
+                  } else {
+                    Alert.alert(
+                      isZh ? '上传成品照到记录' : 'Add Dish Photo to Journal',
+                      isZh
+                        ? '这张照片会显示在你的菜谱本「记录」卡片上'
+                        : 'This photo will appear on your Cookbook Journal card',
+                      [
+                        { text: isZh ? '拍照' : 'Take Photo', onPress: () => pickFinish('camera') },
+                        { text: isZh ? '从相册选择' : 'Choose from Library', onPress: () => pickFinish('library') },
+                        { text: isZh ? '取消' : 'Cancel', style: 'cancel' },
+                      ]
+                    );
+                  }
+                }}
+              >
+                <Ionicons name="camera-outline" size={18} color={COLORS.roseGold} />
+                <Text style={[styles.doneBtnText, { color: COLORS.roseGold }]}>
+                  {finishedPhotoUri
+                    ? isZh
+                      ? '更换成品照'
+                      : 'Change Dish Photo'
+                    : isZh
+                    ? '上传成品照存入记录'
+                    : 'Add Dish Photo to Journal'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
             <TouchableOpacity
               style={[
                 styles.doneBtn,
@@ -509,7 +600,7 @@ export function CookModeModal({
                 {isLiked ? t.likedBtn : t.yesLikeIt}
               </Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.doneBtn} onPress={onClose}>
+            <TouchableOpacity style={styles.doneBtn} onPress={handleCloseModal}>
               <Text style={styles.doneBtnText}>{t.backToApp}</Text>
             </TouchableOpacity>
           </View>

@@ -359,7 +359,7 @@ export function RecipeDetailModal({
                     onPress={() => onMarkMade(recipe)}
                   >
                     <Ionicons
-                      name={isMade ? 'checkmark-circle' : 'checkmark-circle-outline'}
+                      name={isMade ? 'journal' : 'journal-outline'}
                       size={17}
                       color={isMade ? COLORS.white : COLORS.basil}
                     />
@@ -369,7 +369,7 @@ export function RecipeDetailModal({
                         { color: isMade ? COLORS.white : COLORS.basil },
                       ]}
                     >
-                      {isZh ? (isMade ? '已做过' : '做过') : isMade ? 'Made' : 'Made It'}
+                      {isZh ? (isMade ? '已记录' : '记录') : isMade ? 'Journaled' : 'Journal'}
                     </Text>
                   </TouchableOpacity>
                 ) : null}

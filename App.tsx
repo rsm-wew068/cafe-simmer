@@ -618,8 +618,28 @@ function MainApp() {
     });
     showToast(
       preferences.language === 'zh'
-        ? '已记录到菜谱本「做过」'
-        : 'Added to Cookbook → Made'
+        ? '已记入菜谱本「记录」，可上传你的成品照'
+        : 'Logged to Cookbook → Journal'
+    );
+  };
+
+  const handleUpdateJournalPhoto = (recipeId: string, photoUri: string) => {
+    setCookedHistory((prev) => {
+      let updatedOne = false;
+      const next = prev.map((entry) => {
+        if (!updatedOne && entry.recipeId === recipeId) {
+          updatedOne = true;
+          return { ...entry, photoUri };
+        }
+        return entry;
+      });
+      saveCookedHistory(next).catch(() => {});
+      return next;
+    });
+    showToast(
+      preferences.language === 'zh'
+        ? '已更新成品照片！'
+        : 'Journal photo updated!'
     );
   };
 
@@ -712,6 +732,7 @@ function MainApp() {
             onToggleSave={handleToggleSave}
             onToggleLike={handleToggleLike}
             onAddCustomRecipe={handleSaveUserRecipe}
+            onUpdateJournalPhoto={handleUpdateJournalPhoto}
           />
         ) : null}
 
@@ -817,6 +838,7 @@ function MainApp() {
         onClose={() => setCookModeRecipe(null)}
         onMarkCooked={handleMarkCooked}
         onToggleLike={handleToggleLike}
+        onUpdateJournalPhoto={handleUpdateJournalPhoto}
         onSaveKitchenMemory={(note) => {
           const clean = note.trim();
           if (!clean) return;
