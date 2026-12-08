@@ -474,8 +474,11 @@ export function CookModeModal({
             <ScrollView style={{ maxHeight: 170 }}>
               {recipe.ingredients.map((ing, i) => (
                 <Text key={i} style={styles.ingDrawerItem}>
-                  • {ing.amount ? `${ing.amount} ` : ''}
-                  <Text style={{ fontWeight: '800' }}>{ing.name}</Text>
+                  •{' '}
+                  {ing.amount ? (
+                    <Text style={styles.ingDrawerAmt}>{ing.amount} </Text>
+                  ) : null}
+                  <Text style={{ fontWeight: '700' }}>{ing.name}</Text>
                 </Text>
               ))}
             </ScrollView>
@@ -1072,7 +1075,13 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     textTransform: 'uppercase',
   },
-  ingDrawerItem: { fontSize: 14, color: '#F7F1E8', marginBottom: 4 },
+  ingDrawerItem: { fontSize: 15, color: '#F7F1E8', marginBottom: 6, lineHeight: 21 },
+  ingDrawerAmt: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: COLORS.roseGold,
+    fontVariant: ['tabular-nums'],
+  },
   body: { flex: 1 },
   bodyContent: { padding: SPACING.lg },
   stepCounter: { fontSize: 13, fontWeight: '800', letterSpacing: 1.4, color: '#D2C2B0', marginBottom: 12 },
@@ -1106,8 +1115,10 @@ const styles = StyleSheet.create({
   cookStepIngName: { fontSize: 13, fontWeight: '600', color: COLORS.ink },
   cookStepIngAmt: { fontSize: 13, fontWeight: '800', color: COLORS.terracotta },
   inlineAmtText: {
+    fontSize: 23,
     color: COLORS.terracotta,
-    fontWeight: '800',
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
   },
   timerCard: {
     backgroundColor: '#2B221D',
