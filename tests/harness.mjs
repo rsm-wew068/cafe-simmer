@@ -16,8 +16,13 @@ execSync(
 );
 
 const { BEGINNER_RECIPES } = await import(`${OUT_DIR}/data/beginnerRecipes.js`);
-const { detectTimerFromText, detectBeginnerTip, parseIsoDurationMinutes, matchIngredientsForStep } =
-  await import(`${OUT_DIR}/data/cookingGlossary.js`);
+const {
+  detectTimerFromText,
+  detectBeginnerTip,
+  parseIsoDurationMinutes,
+  matchIngredientsForStep,
+  injectIngredientAmountsIntoStep,
+} = await import(`${OUT_DIR}/data/cookingGlossary.js`);
 const { TRANSLATIONS } = await import(`${OUT_DIR}/i18n/translations.js`);
 const {
   appendTasteEvent,
@@ -203,6 +208,38 @@ await test('Cooking glossary timer extraction (EN & ZH), tips, and ISO duration 
   assert.deepEqual(
     matchedEn.map((i) => i.amount),
     ['200g', '45g', '2']
+  );
+
+  // Direct inline amount injection into the step sentence itself (no separate pill box)
+  const braisedPorkIngs = [
+    { name: '酱油', amount: '3汤匙', category: 'Spices & Sauces' },
+    { name: '老抽', amount: '1汤匙', category: 'Spices & Sauces' },
+    { name: '米酒', amount: '2汤匙', category: 'Spices & Sauces' },
+    { name: '冰糖', amount: '15克', category: 'Pantry' },
+    { name: '五香粉', amount: '1/4茶匙', category: 'Spices & Sauces' },
+  ];
+  assert.equal(
+    injectIngredientAmountsIntoStep(
+      '加入酱油、老抽、米酒、冰糖和五香粉，翻炒约1分钟，使肉丁裹匀调味料。',
+      braisedPorkIngs
+    ),
+    '加入3汤匙酱油、1汤匙老抽、2汤匙米酒、15克冰糖和1/4茶匙五香粉，翻炒约1分钟，使肉丁裹匀调味料。'
+  );
+  // Must NOT double-inject when amounts are already present in the sentence
+  assert.equal(
+    injectIngredientAmountsIntoStep(
+      '加入3汤匙酱油、1汤匙老抽、2汤匙米酒、15克冰糖和1/4茶匙五香粉，翻炒约1分钟。',
+      braisedPorkIngs
+    ),
+    '加入3汤匙酱油、1汤匙老抽、2汤匙米酒、15克冰糖和1/4茶匙五香粉，翻炒约1分钟。'
+  );
+  // English inline injection
+  assert.equal(
+    injectIngredientAmountsIntoStep(
+      'Beat cream cheese with sugar until smooth, then add eggs.',
+      enIngs
+    ),
+    'Beat 200g cream cheese with 45g sugar until smooth, then add 2 eggs.'
   );
 });
 

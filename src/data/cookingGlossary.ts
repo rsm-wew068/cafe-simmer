@@ -323,6 +323,210 @@ export function matchIngredientsForStep(
   return matched.map((m) => m.item);
 }
 
+export interface InlineStepSegment {
+  text: string;
+  isAmount?: boolean;
+}
+
+/**
+ * Injects exact ingredient amounts directly inline inside the step sentence itself
+ * (e.g. "加入酱油、老抽..." -> "加入3汤匙酱油、1汤匙老抽...", "Beat cream cheese with sugar" -> "Beat 200g cream cheese with 45g sugar")
+ * while skipping any ingredient that already has a quantity right next to it in the text.
+ */
+export function buildInlineStepSegments(
+  instruction: string,
+  ingredients: IngredientItem[] = [],
+  formatAmount?: (amount: string) => string
+): InlineStepSegment[] {
+  const stepText = String(instruction || '');
+  if (!stepText.trim() || !ingredients.length) {
+    return stepText ? [{ text: stepText }] : [];
+  }
+
+  const stepLower = stepText.toLowerCase();
+
+  // Build candidate list sorted longest cleaned name first so "奶油奶酪" / "dark soy sauce" match before shorter substrings
+  const candidates = ingredients
+    .filter((ing) => Boolean(ing?.name?.trim()) && Boolean(ing?.amount?.trim()))
+    .map((ing) => {
+      const cleaned = ing.name
+        .replace(/[（(][^）)]*[）)]/g, '')
+        .replace(/[,，].*$/, '')
+        .trim();
+      return { ing, cleaned, isCjk: /[\u4e00-\u9fff]/.test(cleaned) };
+    })
+    .filter((c) => c.cleaned.length > 0)
+    .sort((a, b) => b.cleaned.length - a.cleaned.length);
+
+  const occupied: Array<{ start: number; end: number }> = [];
+  const isOccupied = (start: number, end: number) =>
+    occupied.some((span) => start < span.end && end > span.start);
+
+  const insertions: Array<{ pos: number; amountText: string; isCjk: boolean }> = [];
+  const seenNames = new Set<string>();
+
+  const findNonOverlappingIndex = (haystack: string, needle: string): number => {
+    if (!needle) return -1;
+    let from = 0;
+    while (from < haystack.length) {
+      const idx = haystack.indexOf(needle, from);
+      if (idx === -1) return -1;
+      if (!isOccupied(idx, idx + needle.length)) return idx;
+      from = idx + 1;
+    }
+    return -1;
+  };
+
+  for (const { ing, cleaned, isCjk } of candidates) {
+    const dedupeKey = cleaned.toLowerCase();
+    if (seenNames.has(dedupeKey)) continue;
+
+    let matchStart = -1;
+    let matchEnd = -1;
+
+    if (isCjk) {
+      let idx = findNonOverlappingIndex(stepText, cleaned);
+      let len = cleaned.length;
+      if (idx === -1 && cleaned.length >= 3) {
+        const tail2 = cleaned.slice(-2);
+        const head2 = cleaned.slice(0, 2);
+        if (
+          tail2 === '奶油' &&
+          stepText.includes('奶油奶酪') &&
+          !stepText.replace(/奶油奶酪/g, '').includes('奶油')
+        ) {
+          idx = -1;
+        } else {
+          idx = findNonOverlappingIndex(stepText, tail2);
+          len = 2;
+          if (
+            idx === -1 &&
+            head2 !== '无盐' &&
+            head2 !== '低筋' &&
+            head2 !== '高筋' &&
+            head2 !== '全脂'
+          ) {
+            idx = findNonOverlappingIndex(stepText, head2);
+            len = 2;
+          }
+        }
+      }
+      if (
+        idx === -1 &&
+        cleaned.includes('蛋') &&
+        (stepText.includes('鸡蛋') || stepText.includes('蛋液') || stepText.includes('全蛋'))
+      ) {
+        const target = cleaned.includes('黄')
+          ? '蛋黄'
+          : cleaned.includes('白') || cleaned.includes('清')
+          ? '蛋白'
+          : stepText.includes('鸡蛋')
+          ? '鸡蛋'
+          : stepText.includes('蛋液')
+          ? '蛋液'
+          : '全蛋';
+        idx = findNonOverlappingIndex(stepText, target);
+        len = target.length;
+      }
+      if (idx !== -1) {
+        matchStart = idx;
+        matchEnd = idx + len;
+      }
+    } else {
+      const cleanedLower = cleaned.toLowerCase();
+      const directIdx = findNonOverlappingIndex(stepLower, cleanedLower);
+      if (directIdx !== -1) {
+        matchStart = directIdx;
+        matchEnd = directIdx + cleanedLower.length;
+      } else {
+        const words = cleanedLower
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length >= 3 && !EN_MODIFIERS.has(w));
+        for (const w of words) {
+          const stem =
+            w.endsWith('es') && w.length > 4
+              ? w.slice(0, -2)
+              : w.endsWith('s') && w.length > 3
+              ? w.slice(0, -1)
+              : w;
+          const re = new RegExp(`\\b${stem}e?s?\\b`, 'gi');
+          let m: RegExpExecArray | null;
+          while ((m = re.exec(stepLower)) !== null) {
+            const s = m.index;
+            const e = s + m[0].length;
+            if (!isOccupied(s, e)) {
+              matchStart = s;
+              matchEnd = e;
+              break;
+            }
+          }
+          if (matchStart !== -1) break;
+        }
+      }
+    }
+
+    if (matchStart === -1 || matchEnd === -1) continue;
+    occupied.push({ start: matchStart, end: matchEnd });
+    seenNames.add(dedupeKey);
+
+    // Check if an amount is ALREADY written immediately before or after this ingredient mention
+    const before = stepText.slice(Math.max(0, matchStart - 16), matchStart);
+    const after = stepText.slice(matchEnd, Math.min(stepText.length, matchEnd + 16));
+
+    const hasAmountBefore = isCjk
+      ? /(\d[\d./–—~-]*\s*(?:毫升|汤匙|湯匙|茶匙|大勺|小勺|汤勺|茶勺|盎司|克|升|勺|杯|个|顆|颗|只|片|瓣|根|把|块|段|滴|两|斤|[a-zA-Z]+)?|半[个勺杯碗根块]|适量|少许)\s*的?$/.test(
+          before
+        )
+      : /(\d[\d./–—~-]*\s*(?:[a-zA-Z]+\.?\s+)?|half\s+(?:a|an)\s+|pinch\s+of\s+)$/i.test(before);
+
+    const hasAmountAfter = /^\s*[（(]?\s*\d[\d./–—~-]*\s*(?:g|kg|ml|l|oz|lb|tbsp|tsp|cup|cups|克|毫升|升|汤匙|湯匙|茶匙|勺|大勺|小勺|个|颗|片|瓣|根|把|块)/i.test(
+      after
+    );
+
+    if (hasAmountBefore || hasAmountAfter) continue;
+
+    const rawAmt = ing.amount.trim();
+    const formattedAmt = (formatAmount ? formatAmount(rawAmt) : rawAmt).trim();
+    if (!formattedAmt) continue;
+
+    insertions.push({
+      pos: matchStart,
+      amountText: isCjk ? formattedAmt : `${formattedAmt} `,
+      isCjk,
+    });
+  }
+
+  if (insertions.length === 0) {
+    return [{ text: stepText }];
+  }
+
+  insertions.sort((a, b) => a.pos - b.pos);
+
+  const segments: InlineStepSegment[] = [];
+  let cursor = 0;
+  for (const ins of insertions) {
+    if (ins.pos > cursor) {
+      segments.push({ text: stepText.slice(cursor, ins.pos) });
+    }
+    segments.push({ text: ins.amountText, isAmount: true });
+    cursor = ins.pos;
+  }
+  if (cursor < stepText.length) {
+    segments.push({ text: stepText.slice(cursor) });
+  }
+  return segments;
+}
+
+export function injectIngredientAmountsIntoStep(
+  instruction: string,
+  ingredients: IngredientItem[] = [],
+  formatAmount?: (amount: string) => string
+): string {
+  return buildInlineStepSegments(instruction, ingredients, formatAmount)
+    .map((s) => s.text)
+    .join('');
+}
+
 export function categorizeIngredient(name: string): IngredientCategory {
   const lower = name.toLowerCase();
   if (

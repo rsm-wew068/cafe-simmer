@@ -21,7 +21,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
 import { Ionicons } from '@expo/vector-icons';
 import { CookCoachMessage, Language, Recipe, UserPreferences } from '../types/recipe';
-import { detectAllTimersFromText, matchIngredientsForStep } from '../data/cookingGlossary';
+import { buildInlineStepSegments, detectAllTimersFromText } from '../data/cookingGlossary';
 import { askCookCoachWithPhoto } from '../services/llmRecipeService';
 import { getT } from '../i18n/translations';
 import { COLORS, RADIUS, SPACING } from '../theme/theme';
@@ -106,9 +106,9 @@ export function CookModeModal({
   const detectedTimers = currentStep
     ? detectAllTimersFromText(currentStep.instruction)
     : [];
-  const stepIngredients =
+  const stepSegments =
     currentStep && recipe
-      ? matchIngredientsForStep(currentStep.instruction, recipe.ingredients)
+      ? buildInlineStepSegments(currentStep.instruction, recipe.ingredients)
       : [];
 
   const cancelScheduledTimerNotification = useCallback(async () => {
@@ -616,23 +616,18 @@ export function CookModeModal({
 
             <View style={styles.stepCard}>
               <Text style={styles.stepInstruction}>
-                {currentStep?.instruction}
+                {stepSegments.length > 0
+                  ? stepSegments.map((seg, i) =>
+                      seg.isAmount ? (
+                        <Text key={i} style={styles.inlineAmtText}>
+                          {seg.text}
+                        </Text>
+                      ) : (
+                        <Text key={i}>{seg.text}</Text>
+                      )
+                    )
+                  : currentStep?.instruction}
               </Text>
-              {stepIngredients.length > 0 ? (
-                <View style={styles.cookStepIngWrap}>
-                  <Text style={styles.cookStepIngLabel}>
-                    {isZh ? '本步用量' : 'THIS STEP'}
-                  </Text>
-                  <View style={styles.cookStepIngRow}>
-                    {stepIngredients.map((ing, idx) => (
-                      <View key={`${ing.name}-${idx}`} style={styles.cookStepIngPill}>
-                        <Text style={styles.cookStepIngName}>{ing.name}</Text>
-                        <Text style={styles.cookStepIngAmt}>{ing.amount}</Text>
-                      </View>
-                    ))}
-                  </View>
-                </View>
-              ) : null}
             </View>
 
             <View style={styles.timerCard}>
@@ -1110,6 +1105,10 @@ const styles = StyleSheet.create({
   },
   cookStepIngName: { fontSize: 13, fontWeight: '600', color: COLORS.ink },
   cookStepIngAmt: { fontSize: 13, fontWeight: '800', color: COLORS.terracotta },
+  inlineAmtText: {
+    color: COLORS.terracotta,
+    fontWeight: '800',
+  },
   timerCard: {
     backgroundColor: '#2B221D',
     borderRadius: RADIUS.lg,

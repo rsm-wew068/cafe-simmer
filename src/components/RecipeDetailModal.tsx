@@ -21,10 +21,10 @@ import {
   UserPreferences,
 } from '../types/recipe';
 import {
+  buildInlineStepSegments,
   categorizeIngredient,
   detectBeginnerTip,
   detectTimerFromText,
-  matchIngredientsForStep,
 } from '../data/cookingGlossary';
 import { editRecipeWithLlm } from '../services/llmRecipeService';
 import { getT } from '../i18n/translations';
@@ -659,9 +659,10 @@ export function RecipeDetailModal({
                 {t.stepsOverview} ({recipe.steps.length})
               </Text>
               {recipe.steps.map((step, i) => {
-                const stepIngredients = matchIngredientsForStep(
+                const segments = buildInlineStepSegments(
                   step.instruction,
-                  recipe.ingredients
+                  recipe.ingredients,
+                  (amt) => scaleAmount(amt, scale)
                 );
                 return (
                   <View key={i} style={styles.stepPreviewCard}>
@@ -669,19 +670,17 @@ export function RecipeDetailModal({
                       <Text style={styles.stepNumText}>{i + 1}</Text>
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.stepPreviewText}>{step.instruction}</Text>
-                      {stepIngredients.length > 0 ? (
-                        <View style={styles.stepIngPillsRow}>
-                          {stepIngredients.map((ing, idx) => (
-                            <View key={`${ing.name}-${idx}`} style={styles.stepIngPill}>
-                              <Text style={styles.stepIngPillName}>{ing.name}</Text>
-                              <Text style={styles.stepIngPillAmt}>
-                                {scaleAmount(ing.amount, scale)}
-                              </Text>
-                            </View>
-                          ))}
-                        </View>
-                      ) : null}
+                      <Text style={styles.stepPreviewText}>
+                        {segments.map((seg, idx) =>
+                          seg.isAmount ? (
+                            <Text key={idx} style={styles.stepInlineAmt}>
+                              {seg.text}
+                            </Text>
+                          ) : (
+                            <Text key={idx}>{seg.text}</Text>
+                          )
+                        )}
+                      </Text>
                       {step.timerSeconds ? (
                         <View style={styles.stepTimerChip}>
                           <Ionicons
@@ -1059,6 +1058,7 @@ const styles = StyleSheet.create({
   },
   stepNumText: { fontFamily: FONTS.serif, fontSize: 13, fontWeight: '700', color: COLORS.terracotta },
   stepPreviewText: { fontSize: 14, color: COLORS.ink, lineHeight: 21 },
+  stepInlineAmt: { fontWeight: '800', color: COLORS.terracotta },
   stepTimerChip: {
     flexDirection: 'row',
     alignItems: 'center',

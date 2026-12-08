@@ -43,6 +43,10 @@ interface CookbookScreenProps {
   onToggleLike: (recipe: Recipe) => void;
   onAddCustomRecipe: (recipe: Recipe) => void;
   onUpdateJournalPhoto?: (recipeId: string, photoUri: string) => void;
+  onUpdateJournalEntry?: (
+    recipeId: string,
+    patch: { photoUri?: string; outcome?: 'succeeded' | 'failed' | null; note?: string }
+  ) => void;
 }
 
 type SubTab = 'saved' | 'liked' | 'made' | 'mine';
@@ -73,12 +77,14 @@ export function CookbookScreen({
   onToggleLike,
   onAddCustomRecipe,
   onUpdateJournalPhoto,
+  onUpdateJournalEntry,
 }: CookbookScreenProps) {
   const t = getT(preferences.language);
   const isZh = preferences.language === 'zh';
 
   const [tab, setTab] = useState<SubTab>('saved');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
 
   const [title, setTitle] = useState('');
   const [cuisine, setCuisine] = useState('Homemade');
@@ -102,6 +108,8 @@ export function CookbookScreen({
     const countMap = new Map<string, number>();
     const photoMap = new Map<string, string>();
     const dateMap = new Map<string, number>();
+    const outcomeMap = new Map<string, 'succeeded' | 'failed'>();
+    const noteMap = new Map<string, string>();
     const orderedIds: string[] = [];
     for (const entry of cookedHistory) {
       countMap.set(entry.recipeId, (countMap.get(entry.recipeId) || 0) + 1);
@@ -110,6 +118,12 @@ export function CookbookScreen({
       }
       if (!dateMap.has(entry.recipeId)) {
         dateMap.set(entry.recipeId, entry.cookedAt);
+      }
+      if (entry.outcome && !outcomeMap.has(entry.recipeId)) {
+        outcomeMap.set(entry.recipeId, entry.outcome);
+      }
+      if (entry.note !== undefined && !noteMap.has(entry.recipeId)) {
+        noteMap.set(entry.recipeId, entry.note);
       }
       if (!orderedIds.includes(entry.recipeId)) {
         orderedIds.push(entry.recipeId);
@@ -124,13 +138,21 @@ export function CookbookScreen({
           count: countMap.get(id) || 1,
           photoUri: photoMap.get(id),
           cookedAt: dateMap.get(id) || Date.now(),
+          outcome: outcomeMap.get(id),
+          note: noteMap.get(id) || '',
         };
       })
       .filter(
         (
           x
-        ): x is { recipe: Recipe; count: number; photoUri: string | undefined; cookedAt: number } =>
-          Boolean(x)
+        ): x is {
+          recipe: Recipe;
+          count: number;
+          photoUri: string | undefined;
+          cookedAt: number;
+          outcome: 'succeeded' | 'failed' | undefined;
+          note: string;
+        } => Boolean(x)
       );
   }, [allRecipes, cookedHistory]);
 
@@ -298,6 +320,8 @@ export function CookbookScreen({
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
       >
         <AppHeader
           kicker={t.cookbookKicker}
@@ -474,79 +498,136 @@ export function CookbookScreen({
               <Text style={styles.emptySub}>{t.emptyMadeSub}</Text>
             </MenuCardFrame>
           ) : (
-            <View style={styles.masonryRow}>
-              <View style={styles.masonryCol}>
-                {madeRecipes
-                  .filter((_, i) => i % 2 === 0)
-                  .map(({ recipe, count, photoUri, cookedAt }, idx) => (
-                    <View key={recipe.id} style={styles.journalCardWrap}>
-                      <RecipeCard
-                        recipe={photoUri ? { ...recipe, imageUrl: photoUri } : recipe}
-                        language={preferences.language}
-                        isSaved={savedIds.includes(recipe.id)}
-                        isLiked={likedIds.includes(recipe.id)}
-                        recommendationReason={formatJournalMeta(cookedAt, count)}
-                        variant="masonry"
-                        tall={idx % 2 === 0}
-                        onPress={() => onSelectRecipe(recipe)}
-                        onToggleSave={() => onToggleSave(recipe)}
-                        onToggleLike={() => onToggleLike(recipe)}
-                      />
-                      <TouchableOpacity
-                        style={styles.journalPhotoBtn}
-                        onPress={() => promptJournalPhoto(recipe.id)}
-                        activeOpacity={0.8}
-                      >
-                        <Ionicons name="camera-outline" size={13} color={COLORS.terracotta} />
-                        <Text style={styles.journalPhotoBtnText}>
-                          {photoUri
-                            ? isZh
-                              ? '更换成品照'
-                              : 'Change Photo'
-                            : isZh
-                            ? '上传我的成品照'
-                            : 'Add My Photo'}
+            <View style={styles.journalList}>
+              {madeRecipes.map(({ recipe, count, photoUri, cookedAt, outcome, note }) => {
+                const currentNote =
+                  noteDrafts[recipe.id] !== undefined ? noteDrafts[recipe.id] : note;
+                return (
+                  <View key={recipe.id} style={styles.journalCardWrap}>
+                    <RecipeCard
+                      recipe={photoUri ? { ...recipe, imageUrl: photoUri } : recipe}
+                      language={preferences.language}
+                      isSaved={savedIds.includes(recipe.id)}
+                      isLiked={likedIds.includes(recipe.id)}
+                      recommendationReason={formatJournalMeta(cookedAt, count)}
+                      variant="editorial"
+                      onPress={() => onSelectRecipe(recipe)}
+                      onToggleSave={() => onToggleSave(recipe)}
+                      onToggleLike={() => onToggleLike(recipe)}
+                    />
+                    <View style={styles.journalPanel}>
+                      <View style={styles.journalActionsRow}>
+                        <TouchableOpacity
+                          style={[
+                            styles.outcomeBtn,
+                            outcome === 'succeeded' && styles.outcomeBtnSuccessActive,
+                          ]}
+                          onPress={() =>
+                            onUpdateJournalEntry?.(recipe.id, {
+                              outcome: outcome === 'succeeded' ? null : 'succeeded',
+                            })
+                          }
+                          activeOpacity={0.82}
+                        >
+                          <Ionicons
+                            name={
+                              outcome === 'succeeded'
+                                ? 'checkmark-circle'
+                                : 'checkmark-circle-outline'
+                            }
+                            size={15}
+                            color={outcome === 'succeeded' ? COLORS.surface : COLORS.basil}
+                          />
+                          <Text
+                            style={[
+                              styles.outcomeBtnText,
+                              { color: outcome === 'succeeded' ? COLORS.surface : COLORS.basil },
+                            ]}
+                          >
+                            {isZh ? '成功' : 'Succeeded'}
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[
+                            styles.outcomeBtn,
+                            outcome === 'failed' && styles.outcomeBtnFailActive,
+                          ]}
+                          onPress={() =>
+                            onUpdateJournalEntry?.(recipe.id, {
+                              outcome: outcome === 'failed' ? null : 'failed',
+                            })
+                          }
+                          activeOpacity={0.82}
+                        >
+                          <Ionicons
+                            name={
+                              outcome === 'failed'
+                                ? 'close-circle'
+                                : 'close-circle-outline'
+                            }
+                            size={15}
+                            color={outcome === 'failed' ? COLORS.surface : COLORS.danger}
+                          />
+                          <Text
+                            style={[
+                              styles.outcomeBtnText,
+                              { color: outcome === 'failed' ? COLORS.surface : COLORS.danger },
+                            ]}
+                          >
+                            {isZh ? '翻车' : 'Failed'}
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.journalPhotoBtn}
+                          onPress={() => promptJournalPhoto(recipe.id)}
+                          activeOpacity={0.82}
+                        >
+                          <Ionicons name="camera-outline" size={14} color={COLORS.terracotta} />
+                          <Text style={styles.journalPhotoBtnText} numberOfLines={1}>
+                            {photoUri
+                              ? isZh
+                                ? '换照片'
+                                : 'Photo'
+                              : isZh
+                              ? '传照片'
+                              : 'Add Photo'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      <View style={styles.journalNoteBox}>
+                        <Text style={styles.journalNoteLabel}>
+                          {isZh ? '烹饪笔记' : 'JOURNAL NOTE'}
                         </Text>
-                      </TouchableOpacity>
+                        <TextInput
+                          style={styles.journalNoteInput}
+                          multiline
+                          value={currentNote}
+                          onChangeText={(txt) => {
+                            setNoteDrafts((prev) => ({ ...prev, [recipe.id]: txt }));
+                            onUpdateJournalEntry?.(recipe.id, { note: txt });
+                          }}
+                          onEndEditing={() => {
+                            if (noteDrafts[recipe.id] !== undefined) {
+                              onUpdateJournalEntry?.(recipe.id, {
+                                note: noteDrafts[recipe.id].trim(),
+                              });
+                            }
+                          }}
+                          placeholder={
+                            isZh
+                              ? '写点复盘笔记…（如：下次少放糖、火候刚刚好）'
+                              : 'Add a note… (e.g. less sugar next time, perfect crust)'
+                          }
+                          placeholderTextColor={COLORS.inkMuted}
+                        />
+                      </View>
                     </View>
-                  ))}
-              </View>
-              <View style={styles.masonryCol}>
-                {madeRecipes
-                  .filter((_, i) => i % 2 === 1)
-                  .map(({ recipe, count, photoUri, cookedAt }, idx) => (
-                    <View key={recipe.id} style={styles.journalCardWrap}>
-                      <RecipeCard
-                        recipe={photoUri ? { ...recipe, imageUrl: photoUri } : recipe}
-                        language={preferences.language}
-                        isSaved={savedIds.includes(recipe.id)}
-                        isLiked={likedIds.includes(recipe.id)}
-                        recommendationReason={formatJournalMeta(cookedAt, count)}
-                        variant="masonry"
-                        tall={idx % 2 === 1}
-                        onPress={() => onSelectRecipe(recipe)}
-                        onToggleSave={() => onToggleSave(recipe)}
-                        onToggleLike={() => onToggleLike(recipe)}
-                      />
-                      <TouchableOpacity
-                        style={styles.journalPhotoBtn}
-                        onPress={() => promptJournalPhoto(recipe.id)}
-                        activeOpacity={0.8}
-                      >
-                        <Ionicons name="camera-outline" size={13} color={COLORS.terracotta} />
-                        <Text style={styles.journalPhotoBtnText}>
-                          {photoUri
-                            ? isZh
-                              ? '更换成品照'
-                              : 'Change Photo'
-                            : isZh
-                            ? '上传我的成品照'
-                            : 'Add My Photo'}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                  ))}
-              </View>
+                  </View>
+                );
+              })}
             </View>
           )
         ) : null}
@@ -789,29 +870,98 @@ const styles = StyleSheet.create({
   masonryCol: {
     flex: 1,
   },
+  journalList: {
+    gap: 16,
+  },
   journalCardWrap: {
     marginBottom: 4,
+  },
+  journalPanel: {
+    marginTop: -SPACING.md,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderTopWidth: 0,
+    borderColor: COLORS.ink,
+    borderBottomLeftRadius: 2,
+    borderBottomRightRadius: 2,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 12,
+    gap: 10,
+    ...SHADOW.card,
+  },
+  journalActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  outcomeBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    backgroundColor: COLORS.bg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 2,
+  },
+  outcomeBtnSuccessActive: {
+    backgroundColor: COLORS.basil,
+    borderColor: COLORS.basil,
+  },
+  outcomeBtnFailActive: {
+    backgroundColor: COLORS.danger,
+    borderColor: COLORS.danger,
+  },
+  outcomeBtnText: {
+    fontFamily: FONTS.serif,
+    fontSize: 12,
+    fontWeight: '700',
   },
   journalPhotoBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    marginTop: -6,
-    marginBottom: 10,
-    paddingVertical: 7,
+    paddingVertical: 8,
     paddingHorizontal: 10,
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.bg,
     borderWidth: 1,
     borderColor: COLORS.roseGold,
     borderRadius: 2,
   },
   journalPhotoBtnText: {
     fontFamily: FONTS.serif,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
     color: COLORS.terracotta,
-    letterSpacing: 0.4,
+  },
+  journalNoteBox: {
+    backgroundColor: COLORS.bg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 2,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  journalNoteLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 1.1,
+    color: COLORS.inkMuted,
+    marginBottom: 4,
+  },
+  journalNoteInput: {
+    fontFamily: FONTS.serif,
+    fontSize: 13,
+    lineHeight: 19,
+    color: COLORS.ink,
+    minHeight: 42,
+    textAlignVertical: 'top',
+    padding: 0,
   },
   emptyFrame: { ...SHADOW.card },
   emptyInner: { alignItems: 'center', paddingVertical: 22 },

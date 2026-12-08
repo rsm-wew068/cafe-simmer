@@ -627,24 +627,39 @@ function MainApp() {
     );
   };
 
-  const handleUpdateJournalPhoto = (recipeId: string, photoUri: string) => {
+  const handleUpdateJournalEntry = (
+    recipeId: string,
+    patch: { photoUri?: string; outcome?: 'succeeded' | 'failed' | null; note?: string }
+  ) => {
     setCookedHistory((prev) => {
       let updatedOne = false;
       const next = prev.map((entry) => {
         if (!updatedOne && entry.recipeId === recipeId) {
           updatedOne = true;
-          return { ...entry, photoUri };
+          const nextEntry: CookedEntry = { ...entry };
+          if (patch.photoUri !== undefined) nextEntry.photoUri = patch.photoUri;
+          if (patch.outcome !== undefined) {
+            nextEntry.outcome = patch.outcome === null ? undefined : patch.outcome;
+          }
+          if (patch.note !== undefined) nextEntry.note = patch.note;
+          return nextEntry;
         }
         return entry;
       });
       saveCookedHistory(next).catch(() => {});
       return next;
     });
-    showToast(
-      preferences.language === 'zh'
-        ? '已更新成品照片！'
-        : 'Journal photo updated!'
-    );
+    if (patch.photoUri !== undefined) {
+      showToast(
+        preferences.language === 'zh'
+          ? '已更新成品照片！'
+          : 'Journal photo updated!'
+      );
+    }
+  };
+
+  const handleUpdateJournalPhoto = (recipeId: string, photoUri: string) => {
+    handleUpdateJournalEntry(recipeId, { photoUri });
   };
 
   const handleStartCookMode = (recipe: Recipe) => {
@@ -748,6 +763,7 @@ function MainApp() {
             onToggleLike={handleToggleLike}
             onAddCustomRecipe={handleSaveUserRecipe}
             onUpdateJournalPhoto={handleUpdateJournalPhoto}
+            onUpdateJournalEntry={handleUpdateJournalEntry}
           />
         ) : null}
 

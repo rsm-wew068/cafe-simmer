@@ -137,6 +137,8 @@ export interface CookedEntry {
   emoji: string;
   cookedAt: number;
   photoUri?: string;
+  outcome?: 'succeeded' | 'failed';
+  note?: string;
 }
 
 export interface RecipeRecommendationReason {
