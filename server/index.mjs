@@ -596,7 +596,7 @@ Return STRICT valid JSON only (no ** asterisks):
       [{ role: 'user', content: 'Verify and repair this recipe honestly in valid JSON.' }],
       prefs.openaiApiKey,
       prefs.openaiModel,
-      { maxTokens: 4096, reasoningEffort: 'low', useWebSearch: true }
+      { maxTokens: 4096, reasoningEffort: 'low', useWebSearch: false }
     );
     extraCostUsd += repairRes.estimatedCostUsd || 0;
     const repaired = parseJsonObject(repairRes.text);
@@ -1081,7 +1081,7 @@ Return STRICT valid JSON only (no ** asterisks):
         [{ role: 'user', content: String(message) }],
         preferences.openaiApiKey,
         preferences.openaiModel,
-        { maxTokens: 4096, reasoningEffort: 'low', useWebSearch: true }
+        { maxTokens: 4096, reasoningEffort: 'low', useWebSearch: false }
       );
       const parsed = parseJsonObject(text);
       const shouldUpdate = Boolean(parsed?.shouldUpdate && parsed?.recipe);
@@ -1241,8 +1241,8 @@ Return STRICT valid JSON only (no ** asterisks):
         coachMessages.push({ role: 'user', content: currentTurnText });
       }
 
-      // Use gpt-6.1-terra for sharp visual photo inspection; user's model for text-only follow-ups
-      const visionModel = hasAnyPhoto ? 'gpt-6.1-terra' : preferences.openaiModel || OPENAI_MODEL;
+      // Use the user's selected model (default gpt-6-luna, natively multimodal & 10x cheaper than terra)
+      const visionModel = preferences.openaiModel || OPENAI_MODEL;
       const coachRes = await callOpenAi(
         coachInstruction,
         coachMessages,

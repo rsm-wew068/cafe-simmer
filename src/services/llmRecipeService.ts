@@ -1009,8 +1009,7 @@ export async function askCookCoachWithPhoto(
 
   // Direct OpenAI Responses API multimodal fallback
   const currentStep = recipe.steps[stepIndex]?.instruction || '';
-  const hasAnyPhoto = Boolean(imageDataUrl || history.some((m) => m.imageDataUrl));
-  const model = hasAnyPhoto ? 'gpt-6.1-terra' : prefs.openaiModel || DEFAULT_OPENAI_MODEL;
+  const model = prefs.openaiModel || DEFAULT_OPENAI_MODEL;
   const inputPayload: Array<Record<string, unknown>> = history.slice(-6).map((m) =>
     m.role === 'user' && m.imageDataUrl
       ? {
