@@ -513,12 +513,33 @@ function MainApp() {
     );
   };
 
-  // Any recipe edited manually or via Chef Chat gets persisted immediately!
+  // Any recipe edited manually, via Chef Chat, or via Journal feedback gets persisted immediately!
   const handleUpdateRecipe = (updated: Recipe) => {
     persistRecipeIfNeeded(updated);
-    setSelectedRecipe(updated);
+    setSelectedRecipe((prev) => (prev && prev.id === updated.id ? updated : prev));
     showToast(
-      preferences.language === 'zh' ? '菜谱修改已保存 ✓' : 'Recipe edits saved ✓'
+      preferences.language === 'zh' ? '菜谱已按反馈优化保存 ✓' : 'Recipe updated & saved ✓'
+    );
+  };
+
+  const handleSaveKitchenMemory = (note: string) => {
+    const clean = note.trim();
+    if (!clean) return;
+    setPreferences((prev) => {
+      const existing = prev.tasteNotes?.trim() || '';
+      if (existing.toLowerCase().includes(clean.toLowerCase())) return prev;
+      const bullet = clean.startsWith('•') ? clean : `• ${clean}`;
+      const updated = {
+        ...prev,
+        tasteNotes: existing ? `${existing}\n${bullet}` : bullet,
+      };
+      savePreferences(updated).catch(() => {});
+      return updated;
+    });
+    showToast(
+      preferences.language === 'zh'
+        ? `已记住厨房偏好：${clean}`
+        : `Saved to Kitchen Memory: ${clean}`
     );
   };
 
@@ -629,7 +650,12 @@ function MainApp() {
 
   const handleUpdateJournalEntry = (
     recipeId: string,
-    patch: { photoUri?: string; outcome?: 'succeeded' | 'failed' | null; note?: string }
+    patch: {
+      photoUri?: string;
+      outcome?: 'succeeded' | 'failed' | null;
+      note?: string;
+      agentFeedback?: string;
+    }
   ) => {
     setCookedHistory((prev) => {
       let updatedOne = false;
@@ -642,6 +668,7 @@ function MainApp() {
             nextEntry.outcome = patch.outcome === null ? undefined : patch.outcome;
           }
           if (patch.note !== undefined) nextEntry.note = patch.note;
+          if (patch.agentFeedback !== undefined) nextEntry.agentFeedback = patch.agentFeedback;
           return nextEntry;
         }
         return entry;
@@ -764,6 +791,9 @@ function MainApp() {
             onAddCustomRecipe={handleSaveUserRecipe}
             onUpdateJournalPhoto={handleUpdateJournalPhoto}
             onUpdateJournalEntry={handleUpdateJournalEntry}
+            onUpdateRecipe={handleUpdateRecipe}
+            onRecordRecipeEdit={handleRecordRecipeEdit}
+            onSaveKitchenMemory={handleSaveKitchenMemory}
           />
         ) : null}
 
@@ -870,26 +900,7 @@ function MainApp() {
         onMarkCooked={handleMarkCooked}
         onToggleLike={handleToggleLike}
         onUpdateJournalPhoto={handleUpdateJournalPhoto}
-        onSaveKitchenMemory={(note) => {
-          const clean = note.trim();
-          if (!clean) return;
-          setPreferences((prev) => {
-            const existing = prev.tasteNotes?.trim() || '';
-            if (existing.toLowerCase().includes(clean.toLowerCase())) return prev;
-            const bullet = clean.startsWith('•') ? clean : `• ${clean}`;
-            const updated = {
-              ...prev,
-              tasteNotes: existing ? `${existing}\n${bullet}` : bullet,
-            };
-            savePreferences(updated).catch(() => {});
-            return updated;
-          });
-          showToast(
-            preferences.language === 'zh'
-              ? `已记住厨房偏好：${clean}`
-              : `Saved to Kitchen Memory: ${clean}`
-          );
-        }}
+        onSaveKitchenMemory={handleSaveKitchenMemory}
         onPatchRecipeStep={(targetRecipe, stepIndex, newInstruction) => {
           const nextSteps = targetRecipe.steps.map((s, idx) =>
             idx === stepIndex ? { ...s, instruction: newInstruction } : s

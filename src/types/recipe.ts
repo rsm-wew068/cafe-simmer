@@ -139,6 +139,7 @@ export interface CookedEntry {
   photoUri?: string;
   outcome?: 'succeeded' | 'failed';
   note?: string;
+  agentFeedback?: string;
 }
 
 export interface RecipeRecommendationReason {

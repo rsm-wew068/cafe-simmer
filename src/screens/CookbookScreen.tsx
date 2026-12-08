@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   Platform,
@@ -24,6 +25,7 @@ import {
   detectBeginnerTip,
   detectTimerFromText,
 } from '../data/cookingGlossary';
+import { editRecipeWithLlm } from '../services/llmRecipeService';
 import { getT } from '../i18n/translations';
 import { AppHeader } from '../components/AppHeader';
 import { MenuCardFrame, OrnamentDivider } from '../components/CafeOrnaments';
@@ -45,8 +47,16 @@ interface CookbookScreenProps {
   onUpdateJournalPhoto?: (recipeId: string, photoUri: string) => void;
   onUpdateJournalEntry?: (
     recipeId: string,
-    patch: { photoUri?: string; outcome?: 'succeeded' | 'failed' | null; note?: string }
+    patch: {
+      photoUri?: string;
+      outcome?: 'succeeded' | 'failed' | null;
+      note?: string;
+      agentFeedback?: string;
+    }
   ) => void;
+  onUpdateRecipe?: (updated: Recipe) => void;
+  onRecordRecipeEdit?: (recipe: Recipe, editMessage: string) => void;
+  onSaveKitchenMemory?: (memoryLine: string) => void;
 }
 
 type SubTab = 'saved' | 'liked' | 'made' | 'mine';
@@ -56,12 +66,12 @@ function getChefRank(
   isZh: boolean
 ): { title: string; nextAt: number; icon: keyof typeof Ionicons.glyphMap } {
   if (count >= 20)
-    return { title: isZh ? '咖啡馆主厨' : 'Maison Chef', nextAt: 50, icon: 'trophy-outline' };
+    return { title: isZh ? '传奇大厨' : 'Maison Chef', nextAt: 50, icon: 'trophy-outline' };
   if (count >= 10)
-    return { title: isZh ? '主理咖啡师' : 'Head Barista', nextAt: 20, icon: 'star-outline' };
+    return { title: isZh ? '私房主厨' : 'Head Chef', nextAt: 20, icon: 'flame-outline' };
   if (count >= 4)
-    return { title: isZh ? '甜点见习生' : 'Pastry Apprentice', nextAt: 10, icon: 'cafe-outline' };
-  return { title: isZh ? '小馆常客' : 'Café Regular', nextAt: 4, icon: 'paw' };
+    return { title: isZh ? '家常掌勺' : 'Home Chef', nextAt: 10, icon: 'restaurant-outline' };
+  return { title: isZh ? '家常食客' : 'Kitchen Regular', nextAt: 4, icon: 'paw' };
 }
 
 export function CookbookScreen({
@@ -78,6 +88,9 @@ export function CookbookScreen({
   onAddCustomRecipe,
   onUpdateJournalPhoto,
   onUpdateJournalEntry,
+  onUpdateRecipe,
+  onRecordRecipeEdit,
+  onSaveKitchenMemory,
 }: CookbookScreenProps) {
   const t = getT(preferences.language);
   const isZh = preferences.language === 'zh';
@@ -85,6 +98,8 @@ export function CookbookScreen({
   const [tab, setTab] = useState<SubTab>('saved');
   const [showAddModal, setShowAddModal] = useState(false);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [improvingIds, setImprovingIds] = useState<Record<string, boolean>>({});
+  const [improveErrors, setImproveErrors] = useState<Record<string, string>>({});
 
   const [title, setTitle] = useState('');
   const [cuisine, setCuisine] = useState('Homemade');
@@ -110,6 +125,7 @@ export function CookbookScreen({
     const dateMap = new Map<string, number>();
     const outcomeMap = new Map<string, 'succeeded' | 'failed'>();
     const noteMap = new Map<string, string>();
+    const feedbackMap = new Map<string, string>();
     const orderedIds: string[] = [];
     for (const entry of cookedHistory) {
       countMap.set(entry.recipeId, (countMap.get(entry.recipeId) || 0) + 1);
@@ -124,6 +140,9 @@ export function CookbookScreen({
       }
       if (entry.note !== undefined && !noteMap.has(entry.recipeId)) {
         noteMap.set(entry.recipeId, entry.note);
+      }
+      if (entry.agentFeedback && !feedbackMap.has(entry.recipeId)) {
+        feedbackMap.set(entry.recipeId, entry.agentFeedback);
       }
       if (!orderedIds.includes(entry.recipeId)) {
         orderedIds.push(entry.recipeId);
@@ -140,6 +159,7 @@ export function CookbookScreen({
           cookedAt: dateMap.get(id) || Date.now(),
           outcome: outcomeMap.get(id),
           note: noteMap.get(id) || '',
+          agentFeedback: feedbackMap.get(id) || '',
         };
       })
       .filter(
@@ -152,9 +172,74 @@ export function CookbookScreen({
           cookedAt: number;
           outcome: 'succeeded' | 'failed' | undefined;
           note: string;
+          agentFeedback: string;
         } => Boolean(x)
       );
   }, [allRecipes, cookedHistory]);
+
+  const handleImproveFromJournal = async (
+    recipe: Recipe,
+    outcome: 'succeeded' | 'failed' | undefined,
+    noteText: string
+  ) => {
+    const cleanNote = noteText.trim();
+    if (!cleanNote && !outcome) return;
+    setImprovingIds((prev) => ({ ...prev, [recipe.id]: true }));
+    setImproveErrors((prev) => ({ ...prev, [recipe.id]: '' }));
+    try {
+      const outcomeLabel =
+        outcome === 'failed'
+          ? isZh
+            ? '结果：翻车/失败'
+            : 'Outcome: Failed'
+          : outcome === 'succeeded'
+          ? isZh
+            ? '结果：成功'
+            : 'Outcome: Succeeded'
+          : '';
+      const feedbackPrompt = isZh
+        ? `这是我实际做完这道菜后的复盘反馈。${outcomeLabel ? outcomeLabel + '。' : ''}${
+            cleanNote ? `我的笔记：${cleanNote}` : '请分析可能翻车的原因并给出更稳妥的改进版。'
+          } 请直接帮我优化这道菜谱的配料比例、火候或步骤（步骤里保留具体用量），以便我下次做得更好；如果体现出长期口味或厨具习惯，也请写入 memoryUpdate。`
+        : `Here is my real cooking journal feedback after making this dish. ${
+            outcomeLabel ? outcomeLabel + '. ' : ''
+          }${
+            cleanNote
+              ? `My note: ${cleanNote}.`
+              : 'Please troubleshoot what likely went wrong and make a more reliable version.'
+          } Please improve this recipe's ingredient ratios, heat/timing, or steps for next time (keeping exact ingredient amounts inline in each step), and save any lasting taste or equipment takeaway to memoryUpdate.`;
+
+      const res = await editRecipeWithLlm(recipe, feedbackPrompt, preferences);
+      if (res.updatedRecipe && onUpdateRecipe) {
+        onUpdateRecipe(res.updatedRecipe);
+      }
+      if (res.memoryUpdate && onSaveKitchenMemory) {
+        onSaveKitchenMemory(res.memoryUpdate);
+      }
+      const summaryForEvent = [outcome ? `[${outcome}]` : '', cleanNote]
+        .filter(Boolean)
+        .join(' ');
+      if (summaryForEvent && onRecordRecipeEdit) {
+        onRecordRecipeEdit(res.updatedRecipe || recipe, summaryForEvent);
+      }
+      onUpdateJournalEntry?.(recipe.id, {
+        note: cleanNote,
+        agentFeedback: res.replyText,
+      });
+    } catch (err) {
+      setImproveErrors((prev) => ({
+        ...prev,
+        [recipe.id]:
+          err instanceof Error
+            ? err.message
+            : isZh
+            ? '优化失败，请检查 OpenAI API Key 或网络后重试。'
+            : 'Could not improve recipe right now. Check your OpenAI API key or network.',
+      }));
+    } finally {
+      setImprovingIds((prev) => ({ ...prev, [recipe.id]: false }));
+    }
+  };
 
   const pickJournalPhoto = async (recipeId: string, source: 'camera' | 'library') => {
     if (!onUpdateJournalPhoto) return;
@@ -499,135 +584,189 @@ export function CookbookScreen({
             </MenuCardFrame>
           ) : (
             <View style={styles.journalList}>
-              {madeRecipes.map(({ recipe, count, photoUri, cookedAt, outcome, note }) => {
-                const currentNote =
-                  noteDrafts[recipe.id] !== undefined ? noteDrafts[recipe.id] : note;
-                return (
-                  <View key={recipe.id} style={styles.journalCardWrap}>
-                    <RecipeCard
-                      recipe={photoUri ? { ...recipe, imageUrl: photoUri } : recipe}
-                      language={preferences.language}
-                      isSaved={savedIds.includes(recipe.id)}
-                      isLiked={likedIds.includes(recipe.id)}
-                      recommendationReason={formatJournalMeta(cookedAt, count)}
-                      variant="editorial"
-                      onPress={() => onSelectRecipe(recipe)}
-                      onToggleSave={() => onToggleSave(recipe)}
-                      onToggleLike={() => onToggleLike(recipe)}
-                    />
-                    <View style={styles.journalPanel}>
-                      <View style={styles.journalActionsRow}>
-                        <TouchableOpacity
-                          style={[
-                            styles.outcomeBtn,
-                            outcome === 'succeeded' && styles.outcomeBtnSuccessActive,
-                          ]}
-                          onPress={() =>
-                            onUpdateJournalEntry?.(recipe.id, {
-                              outcome: outcome === 'succeeded' ? null : 'succeeded',
-                            })
-                          }
-                          activeOpacity={0.82}
-                        >
-                          <Ionicons
-                            name={
-                              outcome === 'succeeded'
-                                ? 'checkmark-circle'
-                                : 'checkmark-circle-outline'
-                            }
-                            size={15}
-                            color={outcome === 'succeeded' ? COLORS.surface : COLORS.basil}
-                          />
-                          <Text
+              {madeRecipes.map(
+                ({ recipe, count, photoUri, cookedAt, outcome, note, agentFeedback }) => {
+                  const currentNote =
+                    noteDrafts[recipe.id] !== undefined ? noteDrafts[recipe.id] : note;
+                  const isImproving = Boolean(improvingIds[recipe.id]);
+                  const improveErr = improveErrors[recipe.id];
+                  const canImprove = Boolean(currentNote.trim() || outcome);
+                  return (
+                    <View key={recipe.id} style={styles.journalCardWrap}>
+                      <RecipeCard
+                        recipe={photoUri ? { ...recipe, imageUrl: photoUri } : recipe}
+                        language={preferences.language}
+                        isSaved={savedIds.includes(recipe.id)}
+                        isLiked={likedIds.includes(recipe.id)}
+                        recommendationReason={formatJournalMeta(cookedAt, count)}
+                        variant="editorial"
+                        onPress={() => onSelectRecipe(recipe)}
+                        onToggleSave={() => onToggleSave(recipe)}
+                        onToggleLike={() => onToggleLike(recipe)}
+                      />
+                      <View style={styles.journalPanel}>
+                        <View style={styles.journalActionsRow}>
+                          <TouchableOpacity
                             style={[
-                              styles.outcomeBtnText,
-                              { color: outcome === 'succeeded' ? COLORS.surface : COLORS.basil },
+                              styles.outcomeBtn,
+                              outcome === 'succeeded' && styles.outcomeBtnSuccessActive,
                             ]}
-                          >
-                            {isZh ? '成功' : 'Succeeded'}
-                          </Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={[
-                            styles.outcomeBtn,
-                            outcome === 'failed' && styles.outcomeBtnFailActive,
-                          ]}
-                          onPress={() =>
-                            onUpdateJournalEntry?.(recipe.id, {
-                              outcome: outcome === 'failed' ? null : 'failed',
-                            })
-                          }
-                          activeOpacity={0.82}
-                        >
-                          <Ionicons
-                            name={
-                              outcome === 'failed'
-                                ? 'close-circle'
-                                : 'close-circle-outline'
-                            }
-                            size={15}
-                            color={outcome === 'failed' ? COLORS.surface : COLORS.danger}
-                          />
-                          <Text
-                            style={[
-                              styles.outcomeBtnText,
-                              { color: outcome === 'failed' ? COLORS.surface : COLORS.danger },
-                            ]}
-                          >
-                            {isZh ? '翻车' : 'Failed'}
-                          </Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={styles.journalPhotoBtn}
-                          onPress={() => promptJournalPhoto(recipe.id)}
-                          activeOpacity={0.82}
-                        >
-                          <Ionicons name="camera-outline" size={14} color={COLORS.terracotta} />
-                          <Text style={styles.journalPhotoBtnText} numberOfLines={1}>
-                            {photoUri
-                              ? isZh
-                                ? '换照片'
-                                : 'Photo'
-                              : isZh
-                              ? '传照片'
-                              : 'Add Photo'}
-                          </Text>
-                        </TouchableOpacity>
-                      </View>
-
-                      <View style={styles.journalNoteBox}>
-                        <Text style={styles.journalNoteLabel}>
-                          {isZh ? '烹饪笔记' : 'JOURNAL NOTE'}
-                        </Text>
-                        <TextInput
-                          style={styles.journalNoteInput}
-                          multiline
-                          value={currentNote}
-                          onChangeText={(txt) => {
-                            setNoteDrafts((prev) => ({ ...prev, [recipe.id]: txt }));
-                            onUpdateJournalEntry?.(recipe.id, { note: txt });
-                          }}
-                          onEndEditing={() => {
-                            if (noteDrafts[recipe.id] !== undefined) {
+                            onPress={() =>
                               onUpdateJournalEntry?.(recipe.id, {
-                                note: noteDrafts[recipe.id].trim(),
-                              });
+                                outcome: outcome === 'succeeded' ? null : 'succeeded',
+                              })
                             }
-                          }}
-                          placeholder={
-                            isZh
-                              ? '写点复盘笔记…（如：下次少放糖、火候刚刚好）'
-                              : 'Add a note… (e.g. less sugar next time, perfect crust)'
-                          }
-                          placeholderTextColor={COLORS.inkMuted}
-                        />
+                            activeOpacity={0.82}
+                          >
+                            <Ionicons
+                              name={
+                                outcome === 'succeeded'
+                                  ? 'checkmark-circle'
+                                  : 'checkmark-circle-outline'
+                              }
+                              size={15}
+                              color={outcome === 'succeeded' ? COLORS.surface : COLORS.basil}
+                            />
+                            <Text
+                              style={[
+                                styles.outcomeBtnText,
+                                { color: outcome === 'succeeded' ? COLORS.surface : COLORS.basil },
+                              ]}
+                            >
+                              {isZh ? '成功' : 'Succeeded'}
+                            </Text>
+                          </TouchableOpacity>
+
+                          <TouchableOpacity
+                            style={[
+                              styles.outcomeBtn,
+                              outcome === 'failed' && styles.outcomeBtnFailActive,
+                            ]}
+                            onPress={() =>
+                              onUpdateJournalEntry?.(recipe.id, {
+                                outcome: outcome === 'failed' ? null : 'failed',
+                              })
+                            }
+                            activeOpacity={0.82}
+                          >
+                            <Ionicons
+                              name={
+                                outcome === 'failed'
+                                  ? 'close-circle'
+                                  : 'close-circle-outline'
+                              }
+                              size={15}
+                              color={outcome === 'failed' ? COLORS.surface : COLORS.danger}
+                            />
+                            <Text
+                              style={[
+                                styles.outcomeBtnText,
+                                { color: outcome === 'failed' ? COLORS.surface : COLORS.danger },
+                              ]}
+                            >
+                              {isZh ? '翻车' : 'Failed'}
+                            </Text>
+                          </TouchableOpacity>
+
+                          <TouchableOpacity
+                            style={styles.journalPhotoBtn}
+                            onPress={() => promptJournalPhoto(recipe.id)}
+                            activeOpacity={0.82}
+                          >
+                            <Ionicons name="camera-outline" size={14} color={COLORS.terracotta} />
+                            <Text style={styles.journalPhotoBtnText} numberOfLines={1}>
+                              {photoUri
+                                ? isZh
+                                  ? '换照片'
+                                  : 'Photo'
+                                : isZh
+                                ? '传照片'
+                                : 'Add Photo'}
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+
+                        <View style={styles.journalNoteBox}>
+                          <Text style={styles.journalNoteLabel}>
+                            {isZh ? '烹饪反馈笔记（可让厨师据此优化菜谱）' : 'FEEDBACK NOTE FOR CHEF'}
+                          </Text>
+                          <TextInput
+                            style={styles.journalNoteInput}
+                            multiline
+                            value={currentNote}
+                            onChangeText={(txt) => {
+                              setNoteDrafts((prev) => ({ ...prev, [recipe.id]: txt }));
+                              onUpdateJournalEntry?.(recipe.id, { note: txt });
+                            }}
+                            onEndEditing={() => {
+                              if (noteDrafts[recipe.id] !== undefined) {
+                                onUpdateJournalEntry?.(recipe.id, {
+                                  note: noteDrafts[recipe.id].trim(),
+                                });
+                              }
+                            }}
+                            placeholder={
+                              isZh
+                                ? '写下复盘反馈…（如：有点咸下次少放酱油、烤15分钟需盖锡纸）'
+                                : 'Write feedback for the chef… (e.g. too salty, cut soy sauce / top browned too fast)'
+                            }
+                            placeholderTextColor={COLORS.inkMuted}
+                          />
+
+                          <TouchableOpacity
+                            style={[
+                              styles.improveBtn,
+                              (!canImprove || isImproving) && styles.improveBtnDisabled,
+                            ]}
+                            disabled={!canImprove || isImproving}
+                            onPress={() =>
+                              handleImproveFromJournal(recipe, outcome, currentNote)
+                            }
+                            activeOpacity={0.85}
+                          >
+                            {isImproving ? (
+                              <ActivityIndicator size="small" color={COLORS.surface} />
+                            ) : (
+                              <Ionicons
+                                name="sparkles-outline"
+                                size={13}
+                                color={canImprove ? COLORS.surface : COLORS.inkMuted}
+                              />
+                            )}
+                            <Text
+                              style={[
+                                styles.improveBtnText,
+                                !canImprove && { color: COLORS.inkMuted },
+                              ]}
+                            >
+                              {isImproving
+                                ? isZh
+                                  ? '厨师正在按反馈优化菜谱…'
+                                  : 'IMPROVING RECIPE…'
+                                : isZh
+                                ? '让厨师按反馈优化菜谱'
+                                : 'IMPROVE RECIPE WITH FEEDBACK'}
+                            </Text>
+                          </TouchableOpacity>
+
+                          {improveErr ? (
+                            <Text style={styles.improveErrText}>{improveErr}</Text>
+                          ) : null}
+
+                          {agentFeedback ? (
+                            <View style={styles.agentFeedbackBox}>
+                              <Text style={styles.agentFeedbackLabel}>
+                                ◆ {isZh ? '厨师已优化此菜谱' : 'CHEF UPDATED THIS RECIPE'}
+                              </Text>
+                              <Text style={styles.agentFeedbackText}>{agentFeedback}</Text>
+                            </View>
+                          ) : null}
+                        </View>
                       </View>
                     </View>
-                  </View>
-                );
-              })}
+                  );
+                }
+              )}
             </View>
           )
         ) : null}
@@ -962,6 +1101,56 @@ const styles = StyleSheet.create({
     minHeight: 42,
     textAlignVertical: 'top',
     padding: 0,
+  },
+  improveBtn: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: COLORS.terracotta,
+    borderWidth: 1,
+    borderColor: COLORS.roseGold,
+    borderRadius: 2,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  improveBtnDisabled: {
+    backgroundColor: COLORS.bgWarm,
+    borderColor: COLORS.border,
+  },
+  improveBtnText: {
+    color: COLORS.surface,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+  },
+  improveErrText: {
+    marginTop: 6,
+    fontSize: 11,
+    color: COLORS.danger,
+  },
+  agentFeedbackBox: {
+    marginTop: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 8,
+    backgroundColor: COLORS.basilSoft,
+    borderWidth: 1,
+    borderColor: COLORS.matchaBorder,
+    borderRadius: 2,
+  },
+  agentFeedbackLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 1.0,
+    color: COLORS.basil,
+    marginBottom: 3,
+  },
+  agentFeedbackText: {
+    fontFamily: FONTS.serif,
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.ink,
   },
   emptyFrame: { ...SHADOW.card },
   emptyInner: { alignItems: 'center', paddingVertical: 22 },
